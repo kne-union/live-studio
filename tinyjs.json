@@ -1,0 +1,39 @@
+{
+  "$schema": "https://tinyjs.app/schema/tinyjs.schema.json",
+  "name": "live-studio",
+  "title": "Live Studio",
+  "size": "1280x820",
+  "id": "io.live.studio",
+  "version": "0.1.0",
+  "pageOrigin": "app",
+  "readAccess": true,
+  "fileExtensions": ["live"],
+  "logFile": true,
+  "api": {
+    "disable": ["*"],
+    "enable": [
+      "win.close",
+      "win.minimize",
+      "win.zoom",
+      "win.startDrag",
+      "dialog.openFile",
+      "dialog.saveFile",
+      "log",
+      "openLiveFile",
+      "saveLiveFile",
+      "writeLiveFile",
+      "readLiveFile",
+      "takeOpenedFiles",
+      "event.files-opened",
+      "getSandboxUrl",
+      "reportProbe"
+    ]
+  },
+  "backend": "backend/main.ts",
+  "frontend": {
+    "build": "npm run build",
+    "dist": "dist",
+    "dev": "npm run dev",
+    "devUrl": "http://127.0.0.1:5173"
+  }
+}

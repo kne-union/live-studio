@@ -1,0 +1,19 @@
+html,
+body,
+#root,
+.sandbox-root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.sandbox-root {
+  box-sizing: border-box;
+}
+
+.editor-host {
+  height: 100%;
+  width: 100%;
+}
