@@ -9,6 +9,7 @@
 
 /* macOS 27 Uniform Toolbar：无边框窗口 + 液态玻璃材质 */
 .toolbar {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -64,11 +65,15 @@
   white-space: nowrap;
 }
 
+/* 左右操作区宽度不等，绝对定位保证模式切换组严格居中于窗口 */
 .toolbar-center {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
   display: flex;
   justify-content: center;
-  flex: 1 1 auto;
-  min-width: 0;
+  flex: 0 0 auto;
 }
 
 .mode-segment {
@@ -100,6 +105,7 @@
   display: flex;
   align-items: center;
   gap: 4px;
+  margin-left: auto;
   flex: 0 0 auto;
 }
 
@@ -154,6 +160,51 @@
   outline-offset: 1px;
 }
 
+/* 顶栏按钮 hover 即时功能提示 */
+.tool-btn[data-tip] {
+  position: relative;
+}
+
+.tool-btn[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  top: calc(100% + 9px);
+  left: 50%;
+  transform: translateX(-50%) translateY(-3px);
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: rgba(28, 28, 30, 0.92);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: 0;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+  transition: opacity 0.12s ease, transform 0.12s ease;
+  z-index: 100;
+}
+
+.tool-btn[data-tip]:hover:not(:disabled)::after,
+.tool-btn[data-tip]:focus-visible::after {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+/* 靠右边缘的按钮提示右对齐，避免被窗口裁切 */
+.toolbar-actions .tool-btn:last-child[data-tip]::after {
+  left: auto;
+  right: 0;
+  transform: translateY(-3px);
+}
+
+.toolbar-actions .tool-btn:last-child[data-tip]:hover:not(:disabled)::after,
+.toolbar-actions .tool-btn:last-child[data-tip]:focus-visible::after {
+  transform: translateY(0);
+}
+
 .toolbar-divider {
   width: 1px;
   height: 18px;
@@ -163,6 +214,7 @@
 }
 
 .workspace {
+  position: relative;
   flex: 1 1 auto;
   min-height: 0;
   padding: 8px;
@@ -183,6 +235,15 @@
 .viewer-host {
   height: 100%;
   width: 100%;
+}
+
+/* 退出编辑时保留编辑器挂载，避免再次进入时活动文件重置为 manifest.json */
+.editor-host.is-hidden {
+  position: absolute;
+  inset: 8px;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: -1;
 }
 
 .viewer-host {

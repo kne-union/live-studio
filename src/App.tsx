@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
-  CheckOutlined,
   EditOutlined,
   ExportOutlined,
   FileAddOutlined,
@@ -8,14 +7,13 @@ import {
   SafetyCertificateOutlined,
   SaveOutlined,
   SettingOutlined,
+  SwapOutlined,
   ThunderboltOutlined,
   UndoOutlined,
 } from '@ant-design/icons';
 import LiveComponentEditor from '@kne/live-component-editor';
 import LiveComponentView from '@kne/live-component-view';
 import { createEmptyPackage, encodeLiveStorage } from '@kne/live-package';
-import '@kne/live-package/dist/index.css';
-import '@kne/live-component-editor/dist/index.css';
 import { useAppSettings, type Mode, type SettingsState } from './app-settings';
 import SettingsPage, { type SettingsPageHandle } from './settings-page';
 import { CHANNEL, isSandboxMessage, type HostMessage, type SettingsPayload } from './protocol';
@@ -36,13 +34,16 @@ const TEXT = {
     sandboxReady: '安全隔离',
     sandboxStarting: '安全模式启动中',
     enterEdit: '编辑',
-    exitEdit: '完成',
+    finishTitle: '保存并退出编辑 (⌘↵ / Ctrl+Enter)',
     viewMode: '查看模式',
     editMode: '编辑模式',
     new: '新建',
     open: '打开 .live',
     save: '保存',
+    saveTitle: '保存 (⌘S / Ctrl+S)',
     saveAs: '另存为',
+    saved: '已保存',
+    dirty: '未保存更改',
     settings: '设置',
     back: '返回工作台',
     resetSettings: '恢复默认设置',
@@ -69,13 +70,16 @@ const TEXT = {
     sandboxReady: 'Sandbox isolated',
     sandboxStarting: 'Starting safe mode',
     enterEdit: 'Edit',
-    exitEdit: 'Done',
+    finishTitle: 'Save and exit edit mode (⌘↵ / Ctrl+Enter)',
     viewMode: 'View mode',
     editMode: 'Edit mode',
     new: 'New',
     open: 'Open .live',
     save: 'Save',
+    saveTitle: 'Save (⌘S / Ctrl+S)',
     saveAs: 'Save as',
+    saved: 'Saved',
+    dirty: 'Unsaved changes',
     settings: 'Settings',
     back: 'Back to workspace',
     resetSettings: 'Reset settings',
@@ -122,7 +126,7 @@ function ToolButton({ label, icon, disabled, active, primary, onClick }: ToolBut
     <button
       type="button"
       className={`tool-btn${active ? ' is-active' : ''}${primary ? ' is-primary' : ''}`}
-      title={label}
+      data-tip={label}
       aria-label={label}
       disabled={disabled}
       onClick={onClick}
@@ -143,6 +147,7 @@ export default function App() {
   const modeRef = useRef<Mode>(defaultMode);
   const workspaceModeRef = useRef<WorkspaceMode>('view');
   const docContentRef = useRef('');
+  const savedContentRef = useRef('');
   const docMetaRef = useRef<{ name: string; path: string | null }>({ name: '未命名.live', path: null });
   const docKeyRef = useRef('draft:未命名.live');
   const sandboxUrlRef = useRef<string | null>(null);
@@ -157,6 +162,7 @@ export default function App() {
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>('view');
   const [trustedDocValue, setTrustedDocValue] = useState<string | undefined>(undefined);
   const [trustedDocKey, setTrustedDocKey] = useState(0);
+  const [editorOpened, setEditorOpened] = useState(false);
   const [viewContent, setViewContent] = useState('');
   const [viewDocKey, setViewDocKey] = useState(0);
   const [sandboxUrl, setSandboxUrl] = useState<string | null>(null);
@@ -164,9 +170,42 @@ export default function App() {
   const [filePath, setFilePath] = useState<string | null>(null);
   const [fileName, setFileName] = useState('未命名.live');
   const [status, setStatus] = useState<string>(text.ready);
+  const [statusSticky, setStatusSticky] = useState(false);
+  const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const statusTimerRef = useRef<number | null>(null);
 
   const api = () => (typeof window.tiny === 'undefined' ? null : window.tiny.api ?? null);
+
+  /** 操作反馈只短暂显示，避免「已保存」等提示永久停留造成状态误导 */
+  const flashStatus = useCallback((message: string, duration = 2400) => {
+    if (statusTimerRef.current !== null) window.clearTimeout(statusTimerRef.current);
+    setStatusSticky(false);
+    setStatus(message);
+    statusTimerRef.current = window.setTimeout(() => {
+      statusTimerRef.current = null;
+      setStatus(text.ready);
+    }, duration);
+  }, [text.ready]);
+
+  /** 错误提示需要停留到下一次有效操作，避免被「未保存更改」立即覆盖 */
+  const showError = useCallback((message: string) => {
+    if (statusTimerRef.current !== null) window.clearTimeout(statusTimerRef.current);
+    statusTimerRef.current = null;
+    setStatusSticky(true);
+    setStatus(message);
+  }, []);
+
+  const markDirty = useCallback((content: string) => {
+    const next = content !== savedContentRef.current;
+    setDirty(next);
+    if (next) setStatusSticky(false);
+  }, []);
+
+  useEffect(() => () => {
+    if (statusTimerRef.current !== null) window.clearTimeout(statusTimerRef.current);
+  }, []);
 
   const post = useCallback((msg: HostMessage) => {
     iframeRef.current?.contentWindow?.postMessage(msg, '*');
@@ -185,6 +224,15 @@ export default function App() {
     }
   }, [post]);
 
+  /** 保存或退出编辑后同步最新内容到预览，避免安全模式预览仍显示旧包 */
+  const syncPreviewContent = useCallback((content: string) => {
+    setViewContent(content);
+    setViewDocKey(key => key + 1);
+    if (modeRef.current === 'sandbox' && sandboxReadyRef.current) {
+      post({ channel: CHANNEL, type: 'preview-content', content });
+    }
+  }, [post]);
+
   useEffect(() => {
     sendSettings(settingsRef.current);
   }, [locale, themeColor, settings.remotes, settings.moduleUrls, settings.builtinLibs, settings.customLibs, sendSettings]);
@@ -192,11 +240,13 @@ export default function App() {
   /** viewFirst=true 时打开即进入只读查看模式；新建空包直接进入编辑模式 */
   const deliver = useCallback((content: string, path: string | null, name: string, viewFirst = true) => {
     docContentRef.current = content;
+    savedContentRef.current = content;
+    setDirty(false);
     docMetaRef.current = { name, path };
     docKeyRef.current = path || `draft:${name}`;
     setFilePath(path);
     setFileName(name);
-    setStatus(`${text.opened} ${name}`);
+    flashStatus(`${text.opened} ${name}`);
     setViewContent(content);
     setViewDocKey(key => key + 1);
     const next: WorkspaceMode = viewFirst ? 'view' : 'edit';
@@ -205,9 +255,10 @@ export default function App() {
     if (next === 'edit') {
       setTrustedDocValue(content);
       setTrustedDocKey(key => key + 1);
+      setEditorOpened(true);
     }
     syncSandbox(next === 'edit', content);
-  }, [syncSandbox, text.opened]);
+  }, [flashStatus, syncSandbox, text.opened]);
 
   const openFromResult = useCallback((result: OpenedFile) => {
     deliver(PREFIX + result.base64, result.path, result.name, true);
@@ -219,26 +270,26 @@ export default function App() {
       const content = await encodeLiveStorage(createEmptyPackage());
       deliver(content, null, '未命名.live', false);
     } catch (err) {
-      setStatus(`${text.newFailed}：${String(err)}`);
+      showError(`${text.newFailed}：${String(err)}`);
     } finally {
       setBusy(false);
     }
-  }, [deliver, text.newFailed]);
+  }, [deliver, showError, text.newFailed]);
 
   const handleOpen = useCallback(async () => {
     const tinyApi = api();
-    if (!tinyApi) return setStatus(text.apiUnavailable);
+    if (!tinyApi) return showError(text.apiUnavailable);
     setBusy(true);
     try {
       const result: OpenedFile | null = await tinyApi.call('openLiveFile');
       if (result) openFromResult(result);
-      else setStatus(text.cancelledOpen);
+      else flashStatus(text.cancelledOpen);
     } catch (err) {
-      setStatus(`${text.openFailed}：${String(err)}`);
+      showError(`${text.openFailed}：${String(err)}`);
     } finally {
       setBusy(false);
     }
-  }, [openFromResult, text.apiUnavailable, text.cancelledOpen, text.openFailed]);
+  }, [flashStatus, openFromResult, showError, text.apiUnavailable, text.cancelledOpen, text.openFailed]);
 
   const requestValue = useCallback(() => new Promise<string>((resolve, reject) => {
     const requestId = ++reqIdRef.current;
@@ -267,59 +318,84 @@ export default function App() {
     workspaceModeRef.current = 'edit';
     setWorkspaceMode('edit');
     setTrustedDocValue(content);
-    setTrustedDocKey(key => key + 1);
-    syncSandbox(true, content);
-    setStatus(text.editMode);
-  }, [syncSandbox, text.editMode]);
+    setEditorOpened(true);
+    // 仅切换编辑态，不重发 loaded，避免重建编辑器导致活动文件回到 manifest.json
+    syncSandbox(true);
+  }, [syncSandbox]);
 
-  const exitEdit = useCallback(async () => {
-    if (workspaceModeRef.current === 'view') return;
-    setBusy(true);
-    try {
-      const content = await readCurrentContent();
-      docContentRef.current = content;
-      setViewContent(content);
-      setViewDocKey(key => key + 1);
-      workspaceModeRef.current = 'view';
-      setWorkspaceMode('view');
-      syncSandbox(false);
-      setStatus(text.viewMode);
-    } catch (err) {
-      setStatus(`${text.switchFailed}：${String(err)}`);
-    } finally {
-      setBusy(false);
+  const performSave = useCallback(async (content: string, saveAs: boolean): Promise<boolean> => {
+    const tinyApi = api();
+    if (!tinyApi) {
+      showError(text.apiUnavailable);
+      return false;
     }
-  }, [readCurrentContent, syncSandbox, text.switchFailed, text.viewMode]);
+    if (!content || !content.startsWith(PREFIX)) {
+      showError(text.notPackage);
+      return false;
+    }
+    const base64 = content.slice(PREFIX.length);
+    const saved: SavedFile = saveAs || !filePath
+      ? await tinyApi.call('saveLiveFile', { base64, name: fileName })
+      : await tinyApi.call('writeLiveFile', { path: filePath, base64 });
+    if (!saved) {
+      flashStatus(text.cancelledSave);
+      return false;
+    }
+    docContentRef.current = content;
+    savedContentRef.current = content;
+    setDirty(false);
+    setFilePath(saved.path);
+    setFileName(saved.name);
+    docMetaRef.current = { name: saved.name, path: saved.path };
+    docKeyRef.current = saved.path || `draft:${saved.name}`;
+    syncPreviewContent(content);
+    post({ channel: CHANNEL, type: 'saved', content });
+    flashStatus(`${text.saved} ${saved.name}`);
+    return true;
+  }, [filePath, fileName, flashStatus, post, showError, syncPreviewContent, text.apiUnavailable, text.cancelledSave, text.notPackage, text.saved]);
+
+  const performExitEdit = useCallback((content: string) => {
+    docContentRef.current = content;
+    syncPreviewContent(content);
+    workspaceModeRef.current = 'view';
+    setWorkspaceMode('view');
+    syncSandbox(false);
+  }, [syncPreviewContent, syncSandbox]);
 
   const handleSave = useCallback(async (saveAs: boolean) => {
-    const tinyApi = api();
-    if (!tinyApi) return setStatus(text.apiUnavailable);
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     try {
       const content = await readCurrentContent();
-      docContentRef.current = content;
-      if (!content || !content.startsWith(PREFIX)) {
-        return setStatus(text.notPackage);
-      }
-      const base64 = content.slice(PREFIX.length);
-      const saved: SavedFile = saveAs || !filePath
-        ? await tinyApi.call('saveLiveFile', { base64, name: fileName })
-        : await tinyApi.call('writeLiveFile', { path: filePath, base64 });
-      if (saved) {
-        setFilePath(saved.path);
-        setFileName(saved.name);
-        docMetaRef.current = { name: saved.name, path: saved.path };
-        docKeyRef.current = saved.path || `draft:${saved.name}`;
-        setStatus(`${text.opened} ${saved.name}`);
-      } else {
-        setStatus(text.cancelledSave);
-      }
+      await performSave(content, saveAs);
     } catch (err) {
-      setStatus(`${text.saveFailed}：${String(err)}`);
+      showError(`${text.saveFailed}：${String(err)}`);
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
-  }, [filePath, fileName, readCurrentContent, text.apiUnavailable, text.cancelledSave, text.notPackage, text.opened, text.saveFailed]);
+  }, [performSave, readCurrentContent, showError, text.saveFailed]);
+
+  /** 顶栏「勾」/ ⌘↵：有改动先保存，成功后再退出编辑回到预览 */
+  const handleFinish = useCallback(async () => {
+    if (workspaceModeRef.current === 'view' || busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      const content = await readCurrentContent();
+      if (content !== docContentRef.current) {
+        const ok = await performSave(content, false);
+        if (!ok) return;
+      }
+      performExitEdit(content);
+    } catch (err) {
+      showError(`${text.saveFailed}：${String(err)}`);
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }, [performExitEdit, performSave, readCurrentContent, showError, text.saveFailed]);
 
   const loadPendingFiles = useCallback(async () => {
     const tinyApi = api();
@@ -332,13 +408,13 @@ export default function App() {
         const result: OpenedFile | null = await tinyApi.call('readLiveFile', { path });
         if (result) openFromResult(result);
       }
-      setStatus(`${text.associatedOpened} ${paths.length} 个 .live 文件`);
+      flashStatus(`${text.associatedOpened} ${paths.length} 个 .live 文件`);
     } catch (err) {
-      setStatus(`${text.associatedFailed}：${String(err)}`);
+      showError(`${text.associatedFailed}：${String(err)}`);
     } finally {
       setBusy(false);
     }
-  }, [openFromResult, text.associatedFailed, text.associatedOpened]);
+  }, [flashStatus, openFromResult, showError, text.associatedFailed, text.associatedOpened]);
 
   const ensureSandboxUrl = useCallback(async () => {
     if (sandboxUrlRef.current) return sandboxUrlRef.current;
@@ -351,12 +427,13 @@ export default function App() {
   }, []);
 
   const switchMode = useCallback(async (next: Mode) => {
-    if (next === modeRef.current) return;
+    if (next === modeRef.current || busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     try {
       const content = await readCurrentContent();
       docContentRef.current = content;
-      setViewContent(content);
+      syncPreviewContent(content);
       if (next === 'sandbox') await ensureSandboxUrl();
       sandboxReadyRef.current = false;
       setSandboxReady(false);
@@ -365,18 +442,19 @@ export default function App() {
       if (next === 'trusted') {
         if (workspaceModeRef.current === 'edit') {
           setTrustedDocValue(content);
-          setTrustedDocKey(key => key + 1);
+          setEditorOpened(true);
         }
-        setStatus(text.switchedTrusted);
+        flashStatus(text.switchedTrusted);
       } else {
-        setStatus(text.switchedSandbox);
+        flashStatus(text.switchedSandbox);
       }
     } catch (err) {
-      setStatus(`${text.switchFailed}：${String(err)}`);
+      showError(`${text.switchFailed}：${String(err)}`);
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
-  }, [ensureSandboxUrl, readCurrentContent, text.switchFailed, text.switchedSandbox, text.switchedTrusted]);
+  }, [ensureSandboxUrl, flashStatus, readCurrentContent, showError, syncPreviewContent, text.switchFailed, text.switchedSandbox, text.switchedTrusted]);
 
   // 设置页修改默认模式时立即按新模式进入
   useEffect(() => {
@@ -389,7 +467,13 @@ export default function App() {
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
-      if (event.source !== iframeRef.current?.contentWindow || !isSandboxMessage(event.data)) return;
+      if (event.source !== iframeRef.current?.contentWindow) return;
+      if (!isSandboxMessage(event.data)) {
+        if ((event.data as { type?: string } | null)?.type === 'history-request') {
+          void window.tiny?.log('[history] rejected invalid sandbox history-request');
+        }
+        return;
+      }
       const msg = event.data;
       if (msg.type === 'ready') {
         sandboxReadyRef.current = true;
@@ -400,10 +484,17 @@ export default function App() {
         const { name, path } = docMetaRef.current;
         if (docContentRef.current) {
           post({ channel: CHANNEL, type: 'loaded', content: docContentRef.current, name, path });
+          post({ channel: CHANNEL, type: 'saved', content: savedContentRef.current });
         }
       } else if (msg.type === 'value') {
         waitersRef.current.get(msg.requestId)?.(msg.content);
         waitersRef.current.delete(msg.requestId);
+      } else if (msg.type === 'dirty') {
+        setDirty(msg.dirty);
+        if (msg.dirty) setStatusSticky(false);
+      } else if (msg.type === 'shortcut') {
+        if (msg.action === 'save') void handleSave(false);
+        else void handleFinish();
       } else if (msg.type === 'history-request') {
         const run = async () => {
           switch (msg.method) {
@@ -422,7 +513,24 @@ export default function App() {
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [historyStore, post, sendSettings]);
+  }, [handleFinish, handleSave, historyStore, post, sendSettings]);
+
+  // 宿主快捷键：⌘S / Ctrl+S 保存，⌘↵ / Ctrl+Enter 保存并完成编辑
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
+      const key = event.key.toLowerCase();
+      if (key === 's') {
+        event.preventDefault();
+        void handleSave(false);
+      } else if (key === 'enter') {
+        event.preventDefault();
+        void handleFinish();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [handleFinish, handleSave]);
 
   useEffect(() => {
     if (!docContentRef.current) void handleNew();
@@ -443,15 +551,8 @@ export default function App() {
         <div className="toolbar-identity">
           <span className="app-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none">
-              <defs>
-                <linearGradient id="ls-icon" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse">
-                  <stop stopColor="var(--theme-color, #1677ff)" />
-                  <stop offset="1" stopColor="#ffffff" stopOpacity="0.55" />
-                </linearGradient>
-              </defs>
-              <rect x="1" y="1" width="22" height="22" rx="6" fill="url(#ls-icon)" />
-              <rect x="1" y="1" width="22" height="22" rx="6" stroke="rgba(255,255,255,0.55)" />
-              <path d="M8 16V8h4.2a2.8 2.8 0 0 1 0 5.6H8m4.2 0L16 16" stroke="#fff" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+              <rect x="1" y="1" width="22" height="22" rx="6" fill="#1d1d1f" stroke="rgba(128,128,128,0.35)" />
+              <path d="M14 5.4h1.7l-2 5h4.5L10.9 18.6l1.6-6.2H8.4L14 5.4z" fill="#22c3e6" />
             </svg>
           </span>
           <span className="doc-title" title={filePath || fileName}>{fileName}</span>
@@ -487,17 +588,24 @@ export default function App() {
               <ToolButton label={text.new} icon={<FileAddOutlined />} disabled={busy} onClick={() => void handleNew()} />
               <ToolButton label={text.open} icon={<FolderOpenOutlined />} disabled={busy} onClick={() => void handleOpen()} />
               <span className="toolbar-divider" />
-              <ToolButton
-                label={workspaceMode === 'view' ? text.enterEdit : text.exitEdit}
-                icon={workspaceMode === 'view' ? <EditOutlined /> : <CheckOutlined />}
-                active={workspaceMode === 'edit'}
-                disabled={busy}
-                onClick={() => void (workspaceMode === 'view' ? enterEdit() : exitEdit())}
-              />
+              {workspaceMode === 'view' && (
+                <ToolButton
+                  label={text.enterEdit}
+                  icon={<EditOutlined />}
+                  disabled={busy}
+                  onClick={() => void enterEdit()}
+                />
+              )}
               {workspaceMode === 'edit' && (
                 <>
-                  <ToolButton label={text.save} icon={<SaveOutlined />} disabled={busy} onClick={() => void handleSave(false)} />
+                  <ToolButton label={text.saveTitle} icon={<SaveOutlined />} disabled={busy} onClick={() => void handleSave(false)} />
                   <ToolButton label={text.saveAs} icon={<ExportOutlined />} disabled={busy} onClick={() => void handleSave(true)} />
+                  <ToolButton
+                    label={text.finishTitle}
+                    icon={<SwapOutlined />}
+                    disabled={busy}
+                    onClick={() => void handleFinish()}
+                  />
                 </>
               )}
             </>
@@ -516,20 +624,24 @@ export default function App() {
         {inSettings ? (
           <SettingsPage ref={settingsPageRef} />
         ) : mode === 'trusted' ? (
-          workspaceMode === 'edit' ? (
-            <LiveComponentEditor
-              key={trustedDocKey}
-              ref={trustedEditorRef}
-              defaultValue={trustedDocValue}
-              defaultMod="mix"
-              history={historyStore}
-              className="editor-host"
-            />
-          ) : (
-            <div className="viewer-host">
-              <LiveComponentView key={viewDocKey} content={viewContent} />
-            </div>
-          )
+          <>
+            {editorOpened && trustedDocValue !== undefined && (
+              <LiveComponentEditor
+                key={trustedDocKey}
+                ref={trustedEditorRef}
+                defaultValue={trustedDocValue}
+                defaultMod="mix"
+                history={historyStore}
+                onChange={markDirty}
+                className={`editor-host${workspaceMode === 'edit' ? '' : ' is-hidden'}`}
+              />
+            )}
+            {workspaceMode === 'view' && (
+              <div className="viewer-host">
+                <LiveComponentView key={viewDocKey} content={viewContent} />
+              </div>
+            )}
+          </>
         ) : (
           sandboxUrl ? (
             <iframe
@@ -546,8 +658,10 @@ export default function App() {
 
       <footer className="statusbar">
         <span className="status-item">
-          <span className={`status-dot${busy ? ' is-busy' : ''}`} />
-          <span className="status-text" title={status}>{status}</span>
+          <span className={`status-dot${busy || (dirty && !statusSticky) ? ' is-busy' : ''}`} />
+          <span className="status-text" title={statusSticky ? status : dirty ? text.dirty : status}>
+            {statusSticky ? status : dirty ? text.dirty : status}
+          </span>
         </span>
         <span className="status-right">
           <span className={`status-badge ${mode === 'sandbox' && sandboxReady ? 'ready' : ''}`}>

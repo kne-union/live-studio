@@ -56,7 +56,7 @@
 curl -fsSL https://raw.githubusercontent.com/kne-union/live-studio/master/install.sh | sh
 ```
 
-可选环境变量：`LIVE_STUDIO_VERSION=0.1.1` 指定版本、`INSTALL_DIR=~/Applications` 指定安装目录、`LIVE_STUDIO_NO_OPEN=1` 安装后不自动打开。
+可选环境变量：`LIVE_STUDIO_VERSION=0.1.3` 指定版本、`INSTALL_DIR=~/Applications` 指定安装目录、`LIVE_STUDIO_NO_OPEN=1` 安装后不自动打开。
 
 手动下载 `Live-Studio-<版本>-macos-<架构>.zip` 后，首次打开需「右键 → 打开」，或执行 `xattr -dr com.apple.quarantine "/Applications/Live Studio.app"`。当前构建为 ad-hoc 签名、未做 Apple 公证。
 

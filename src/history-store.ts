@@ -112,6 +112,17 @@ function createLocalFallback(getDocKey: () => string): EditorHistoryStore {
   };
 }
 
+/** 清理编辑器传入的可空字段（如基线快照时 afterId: null），避免消息协议校验拒绝 */
+function cleanRecord(record?: HistoryRecord): HistoryRecord | undefined {
+  if (!record) return undefined;
+  const result: HistoryRecord = {};
+  (['afterId', 'action', 'label', 'path', 'content'] as const).forEach(key => {
+    const value = record[key];
+    if (typeof value === 'string') result[key] = value;
+  });
+  return result;
+}
+
 /** 宿主可信模式：直接调用 tinyjs 后端，历史记录保存到本机应用数据目录 */
 export function createNativeHistoryStore(getDocKey: () => string): EditorHistoryStore {
   const fallback = createLocalFallback(getDocKey);
@@ -121,12 +132,13 @@ export function createNativeHistoryStore(getDocKey: () => string): EditorHistory
       switch (method) {
         case 'list': return fallback.list(docScope(getDocKey));
         case 'get': return fallback.get(docScope(getDocKey), String(params.id || ''));
-        case 'append': return fallback.append(docScope(getDocKey), params.record as HistoryRecord);
+        case 'append': return fallback.append(docScope(getDocKey), cleanRecord(params.record as HistoryRecord) || {});
         case 'remove': return fallback.remove(docScope(getDocKey), String(params.id || ''));
         case 'clear': return fallback.clear(docScope(getDocKey));
       }
     }
-    return tinyApi.call(API_METHOD[method], { scope: docScope(getDocKey), ...params });
+    const safeParams = params.record ? { ...params, record: cleanRecord(params.record as HistoryRecord) } : params;
+    return tinyApi.call(API_METHOD[method], { scope: docScope(getDocKey), ...safeParams });
   };
   return {
     list: () => call('list', {}),
@@ -162,6 +174,7 @@ export function createProxyHistoryStore(
       method,
       scope: docScope(getDocKey),
       ...params,
+      ...(params?.record ? { record: cleanRecord(params.record) } : {}),
     });
   });
   return {

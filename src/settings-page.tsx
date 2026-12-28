@@ -43,11 +43,11 @@ const TEXT = {
     save: '保存设置',
     reset: '恢复默认',
     saved: '设置已保存',
-    savedHint: '远程组件与 libs 配置已立即生效',
+    savedHint: '远程组件与工具库配置已立即生效',
     resetDone: '已恢复默认设置',
     general: '常规',
     remotes: '远程组件',
-    libs: '工具库 libs',
+    libs: '工具库',
     defaultMode: '默认运行模式',
     defaultModeHint: '启动时进入的环境；顶栏仍可临时切换',
     trusted: '可信模式',
@@ -116,11 +116,11 @@ const TEXT = {
     save: 'Save settings',
     reset: 'Reset to defaults',
     saved: 'Settings saved',
-    savedHint: 'Remote components and libs are applied immediately',
+    savedHint: 'Remote components and libraries are applied immediately',
     resetDone: 'Restored default settings',
     general: 'General',
     remotes: 'Remote components',
-    libs: 'Libraries (libs)',
+    libs: 'Libraries',
     defaultMode: 'Default runtime mode',
     defaultModeHint: 'Environment used on launch; the toolbar can still switch temporarily',
     trusted: 'Trusted',
@@ -680,18 +680,19 @@ const SettingsPage = forwardRef<SettingsPageHandle>(function SettingsPage(_props
               <div className="settings-group-title">{t.cdnTemplate}</div>
               <div className="setting-row is-stack">
                 <Paragraph type="secondary" className="setting-hint">{t.cdnTemplateHint}</Paragraph>
-                <Select
-                  value={CDN_PRESETS.some(item => item.value === settings.cdnTemplate) ? settings.cdnTemplate : undefined}
-                  placeholder="自定义 CDN"
-                  style={{ width: 220 }}
-                  options={CDN_PRESETS.map(item => ({ label: item.label, value: item.value }))}
-                  onChange={value => updateSettings({ cdnTemplate: value || DEFAULT_CDN_TEMPLATE })}
-                />
-                <Input
-                  value={settings.cdnTemplate}
-                  spellCheck={false}
-                  onChange={e => updateSettings({ cdnTemplate: e.target.value })}
-                />
+                <div className="cdn-controls">
+                  <Select
+                    value={CDN_PRESETS.some(item => item.value === settings.cdnTemplate) ? settings.cdnTemplate : undefined}
+                    placeholder="自定义 CDN"
+                    options={CDN_PRESETS.map(item => ({ label: item.label, value: item.value }))}
+                    onChange={value => updateSettings({ cdnTemplate: value || DEFAULT_CDN_TEMPLATE })}
+                  />
+                  <Input
+                    value={settings.cdnTemplate}
+                    spellCheck={false}
+                    onChange={e => updateSettings({ cdnTemplate: e.target.value })}
+                  />
+                </div>
               </div>
             </div>
 
