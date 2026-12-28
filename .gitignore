@@ -11,6 +11,8 @@ node_modules
 dist
 dist-ssr
 .build
+.agents
+.claude
 *.local
 
 # Editor directories and files
