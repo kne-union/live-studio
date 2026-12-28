@@ -6,7 +6,7 @@
 
 ### 以 `.live` 为一等公民
 
-`.live` 不是一段塞进文本框的 JSX，而是自包含的 Live 组件包：一份清单描述入口、子组件、依赖、样式、props 声明与远程组件，配合分层源码与静态资源打包成 ZIP。Live Studio 直接按这套规范读写文件，打开即还原完整组件，保存即得到可分发的标准 `.live` 包。
+`.live` 不是一段塞进文本框的 JSX，而是自包含的 Live 组件包：一份清单描述入口、子组件、依赖、样式、props 声明与远程组件，配合分层源码与静态资源打包成 ZIP。Live Studio 直接按这套规范读写文件，打开即还原完整组件，保存即得到可分发的标准 `.live` 包；`.live` 文件拥有专属的闪电文件图标，双击即可关联打开。
 
 ### 查看与编辑分离
 
@@ -106,6 +106,8 @@ tinyjs build        # 打包当前平台应用
 | `src/app-settings.tsx` | 最外层 `PureGlobal`、语言/主题色同步、preset remotes / libs 注入 |
 | `src/settings-page.tsx` / `.css` | 设置页表单、剪贴板 JSON 导入、CDN 模板与脚本加载状态 |
 | `src/i18n.ts` | 各 `@kne/*` 包语言包加载与缺失文案补齐 |
+| `assets/icon.png` / `assets/live-file.icns` | 应用图标与 `.live` 文件关联图标（石墨电光闪电） |
+| `scripts/apply-file-icon.sh` | 构建后为 macOS `.app` 注入 `CFBundleTypeIconFile` 并重新 ad-hoc 签名 |
 | `install.sh` | macOS 一键安装脚本（清除 `com.apple.quarantine`） |
 | `.github/workflows/publish.yml` | 合并到 `master` 后按 macOS / Windows / Linux 矩阵构建并发布 Release |
 
