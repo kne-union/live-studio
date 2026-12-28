@@ -95,22 +95,19 @@ jobs:
         shell: pwsh
         run: |
           irm https://tinyjs.app/install.ps1 | iex
-          & "$env:LOCALAPPDATA\tinyjs\tinyjs.exe" version
+          & "$env:LOCALAPPDATA\tinyjs\tinyjs.cmd" version
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Build app
-        shell: bash
-        env:
-          PLATFORM: ${{ matrix.platform }}
-        run: |
-          if [ "$PLATFORM" = "windows" ]; then
-            TINYJS="$LOCALAPPDATA/tinyjs/tinyjs.exe"
-          else
-            TINYJS="$HOME/.tinyjs/tinyjs"
-          fi
-          "$TINYJS" build
+      - name: Build app (Windows)
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: & "$env:LOCALAPPDATA\tinyjs\tinyjs.cmd" build
+
+      - name: Build app (macOS / Linux)
+        if: matrix.platform != 'windows'
+        run: "$HOME/.tinyjs/tinyjs" build
 
       - name: Package (macOS)
         if: matrix.platform == 'macos'
