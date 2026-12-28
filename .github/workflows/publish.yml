@@ -103,15 +103,18 @@ jobs:
       - name: Build app (Windows)
         if: matrix.platform == 'windows'
         shell: pwsh
-        run: & "$env:LOCALAPPDATA\tinyjs\tinyjs.cmd" build
+        run: |
+          & "$env:LOCALAPPDATA\tinyjs\tinyjs.cmd" build
 
       - name: Build app (macOS / Linux)
         if: matrix.platform != 'windows'
-        run: "$HOME/.tinyjs/tinyjs" build
+        run: |
+          "$HOME/.tinyjs/tinyjs" build
 
       - name: Package (macOS)
         if: matrix.platform == 'macos'
         run: |
+          ./scripts/apply-file-icon.sh
           VERSION=$(node -p "require('./package.json').version")
           ARCH=$(uname -m)
           FILE="Live-Studio-${VERSION}-macos-${ARCH}.zip"
