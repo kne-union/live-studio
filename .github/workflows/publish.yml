@@ -63,12 +63,15 @@ jobs:
       - uses: actions/upload-artifact@v6
         with:
           name: live-studio-macos
-          path: dist/Live-Studio-*.zip
+          path: |
+            dist/Live-Studio-*.zip
+            install.sh
           if-no-files-found: error
 
       - uses: ncipollo/release-action@v1
         with:
           tag: ${{ steps.pack.outputs.version }}
-          artifacts: dist/${{ steps.pack.outputs.file }}
-          artifactContentType: application/zip
+          artifacts: |
+            dist/${{ steps.pack.outputs.file }}
+            install.sh
           skipIfReleaseExists: true
