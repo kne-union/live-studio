@@ -4,7 +4,7 @@
   "title": "Live Studio",
   "size": "1280x820",
   "id": "io.live.studio",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "pageOrigin": "app",
   "readAccess": true,
   "fileExtensions": ["live"],

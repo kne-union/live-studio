@@ -5,3 +5,10 @@
   padding: 10px;
   box-sizing: border-box;
 }
+
+/* @kne/form-info 的必填星号使用 var(--color-warning)，但包内只在使用处引用、未定义该变量，
+ * 导致星号回退为 currentColor（黑色）。补上全局定义，与 @kne/react-form-antd 的必填红色保持一致。
+ * @kne/react-modal 在自身 confirm 弹窗内局部定义了 --color-warning，不受影响。 */
+:root {
+  --color-warning: #fc3333;
+}

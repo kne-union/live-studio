@@ -14,7 +14,7 @@ declare module '@kne/live-component-view' {
 }
 
 declare module '@kne/live-component-editor' {
-  import type { ComponentType, Ref } from 'react';
+  import type { ComponentType, ReactNode, Ref } from 'react';
   interface LiveComponentEditorProps {
     defaultValue?: string;
     defaultMod?: 'editor' | 'mix' | 'preview';
@@ -24,6 +24,7 @@ declare module '@kne/live-component-editor' {
     readOnly?: boolean;
     history?: boolean | object;
     onChange?: (value: string) => void;
+    renderModal?: (props: any) => ReactNode;
   }
   interface LiveComponentEditorHandle {
     getValue: () => string;

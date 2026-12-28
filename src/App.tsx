@@ -12,6 +12,7 @@ import {
   UndoOutlined,
 } from '@ant-design/icons';
 import LiveComponentEditor from '@kne/live-component-editor';
+import { renderKneModal } from './kne-render-modal';
 import LiveComponentView from '@kne/live-component-view';
 import { createEmptyPackage, encodeLiveStorage } from '@kne/live-package';
 import { useAppSettings, type Mode, type SettingsState } from './app-settings';
@@ -633,6 +634,7 @@ export default function App() {
                 defaultMod="mix"
                 history={historyStore}
                 onChange={markDirty}
+                renderModal={renderKneModal}
                 className={`editor-host${workspaceMode === 'edit' ? '' : ' is-hidden'}`}
               />
             )}
