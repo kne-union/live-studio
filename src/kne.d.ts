@@ -1,3 +1,18 @@
+declare module '@kne/live-component-view' {
+  import type { ComponentType } from 'react';
+  interface LiveComponentViewProps {
+    content?: string;
+    pkg?: Record<string, unknown>;
+    file?: Blob | ArrayBuffer;
+    props?: Record<string, unknown>;
+    libs?: Record<string, unknown>;
+    className?: string;
+    style?: Record<string, unknown>;
+  }
+  const LiveComponentView: ComponentType<LiveComponentViewProps>;
+  export default LiveComponentView;
+}
+
 declare module '@kne/live-component-editor' {
   import type { ComponentType, Ref } from 'react';
   interface LiveComponentEditorProps {
@@ -7,6 +22,7 @@ declare module '@kne/live-component-editor' {
     className?: string;
     style?: Record<string, unknown>;
     readOnly?: boolean;
+    history?: boolean | object;
     onChange?: (value: string) => void;
   }
   interface LiveComponentEditorHandle {

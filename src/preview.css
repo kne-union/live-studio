@@ -17,3 +17,18 @@ body,
   height: 100%;
   width: 100%;
 }
+
+.viewer-host {
+  height: 100%;
+  width: 100%;
+  overflow: auto;
+  box-sizing: border-box;
+  padding: 16px;
+  background: #fff;
+}
+
+.viewer-host > * {
+  height: auto;
+  min-height: 100%;
+  overflow: visible;
+}
