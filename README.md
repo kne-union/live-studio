@@ -20,9 +20,16 @@
 curl -fsSL https://raw.githubusercontent.com/kne-union/live-studio/master/install.sh | sh
 ```
 
-可选环境变量：`LIVE_STUDIO_VERSION=0.1.0` 指定版本、`INSTALL_DIR=~/Applications` 指定安装目录、`LIVE_STUDIO_NO_OPEN=1` 安装后不自动打开。
+可选环境变量：`LIVE_STUDIO_VERSION=0.1.1` 指定版本、`INSTALL_DIR=~/Applications` 指定安装目录、`LIVE_STUDIO_NO_OPEN=1` 安装后不自动打开。
 
 也可在 [Releases](https://github.com/kne-union/live-studio/releases) 手动下载 zip。当前构建为 ad-hoc 签名、未做 Apple 公证，手动下载后首次打开需「右键 → 打开」，或执行 `xattr -dr com.apple.quarantine "/Applications/Live Studio.app"`。
+
+## 安装（Windows / Linux）
+
+在 [Releases](https://github.com/kne-union/live-studio/releases) 下载对应产物：
+
+- **Windows**：`Live-Studio-<版本>-windows-x86_64.zip`，解压后运行 `Live Studio\live-studio.exe`（需要 WebView2 运行时，Windows 11 已内置）
+- **Linux**：`Live-Studio-<版本>-linux-<架构>.tar.gz`，解压后运行 `Live Studio/launcher`（需要 WebKitGTK 4.1，如 Ubuntu/Debian 执行 `sudo apt install libwebkit2gtk-4.1-0`）
 
 ## 开发
 
@@ -30,7 +37,7 @@ curl -fsSL https://raw.githubusercontent.com/kne-union/live-studio/master/instal
 npm install
 tinyjs dev          # 开发模式（HMR）
 npm run build       # 前端构建
-tinyjs build        # 打包 macOS .app（产物 dist/Live Studio.app）
+tinyjs build        # 打包当前平台应用（macOS: dist/Live Studio.app；Windows: dist/live-studio.exe；Linux: dist/ 便携目录）
 ```
 
 ## 关键文件

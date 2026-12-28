@@ -1,4 +1,4 @@
-name: Build macOS Installer
+name: Build Installers
 
 on:
   pull_request:
@@ -10,7 +10,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: build-installer-${{ github.ref }}
+  group: build-installers-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -42,7 +42,17 @@ jobs:
   build:
     needs: prepare
     if: needs.prepare.outputs.should_build == 'true'
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            platform: macos
+          - os: windows-latest
+            platform: windows
+          - os: ubuntu-latest
+            platform: linux
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
@@ -54,40 +64,115 @@ jobs:
           node-version: 24
           cache: npm
 
-      - name: Install tinyjs
+      - name: Sync app version
+        run: |
+          node -e "
+            const fs = require('fs');
+            const version = require('./package.json').version;
+            const cfg = JSON.parse(fs.readFileSync('tinyjs.json', 'utf8'));
+            cfg.version = version;
+            fs.writeFileSync('tinyjs.json', JSON.stringify(cfg, null, 2) + '\n');
+          "
+
+      - name: Install tinyjs (macOS)
+        if: matrix.platform == 'macos'
         run: |
           curl -fsSL https://tinyjs.app/install | TINYJS_NO_MODIFY_PATH=1 sh
           echo "$HOME/.tinyjs" >> "$GITHUB_PATH"
           "$HOME/.tinyjs/tinyjs" version
 
+      - name: Install tinyjs (Linux)
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-0
+          curl -fsSL https://tinyjs.app/install | TINYJS_NO_MODIFY_PATH=1 sh
+          echo "$HOME/.tinyjs" >> "$GITHUB_PATH"
+          "$HOME/.tinyjs/tinyjs" version
+
+      - name: Install tinyjs (Windows)
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          irm https://tinyjs.app/install.ps1 | iex
+          & "$env:LOCALAPPDATA\tinyjs\tinyjs.exe" version
+
       - name: Install dependencies
         run: npm ci
 
-      - name: Build macOS app
-        run: tinyjs build
+      - name: Build app
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          if [ "$PLATFORM" = "windows" ]; then
+            TINYJS="$LOCALAPPDATA/tinyjs/tinyjs.exe"
+          else
+            TINYJS="$HOME/.tinyjs/tinyjs"
+          fi
+          "$TINYJS" build
 
-      - name: Package zip
-        id: pack
+      - name: Package (macOS)
+        if: matrix.platform == 'macos'
         run: |
           VERSION=$(node -p "require('./package.json').version")
           ARCH=$(uname -m)
           FILE="Live-Studio-${VERSION}-macos-${ARCH}.zip"
           ditto -c -k --sequesterRsrc --keepParent "dist/Live Studio.app" "dist/$FILE"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "file=$FILE" >> "$GITHUB_OUTPUT"
+          echo "PACKAGE=$FILE" >> "$GITHUB_ENV"
+
+      - name: Package (Windows)
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $version = node -p "require('./package.json').version"
+          $file = "Live-Studio-$version-windows-x86_64.zip"
+          $stageRoot = ".build/win-stage"
+          $stage = Join-Path $stageRoot 'Live Studio'
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item -Path "dist/*" -Destination $stage -Recurse -Force
+          Compress-Archive -Path $stage -DestinationPath "dist/$file" -Force
+          "PACKAGE=$file" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Package (Linux)
+        if: matrix.platform == 'linux'
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          ARCH=$(uname -m)
+          FILE="Live-Studio-${VERSION}-linux-${ARCH}.tar.gz"
+          STAGE=".build/linux-stage"
+          mkdir -p "$STAGE/Live Studio"
+          cp -R dist/. "$STAGE/Live Studio/"
+          tar -czf "dist/$FILE" -C "$STAGE" "Live Studio"
+          echo "PACKAGE=$FILE" >> "$GITHUB_ENV"
 
       - uses: actions/upload-artifact@v6
         with:
-          name: live-studio-macos
-          path: |
-            dist/Live-Studio-*.zip
-            install.sh
+          name: live-studio-${{ matrix.platform }}
+          path: dist/${{ env.PACKAGE }}
           if-no-files-found: error
+
+  release:
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: master
+
+      - uses: actions/download-artifact@v6
+        with:
+          pattern: live-studio-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: List release assets
+        run: ls -lh release-assets/
 
       - uses: ncipollo/release-action@v1
         with:
-          tag: ${{ steps.pack.outputs.version }}
+          tag: ${{ needs.prepare.outputs.version }}
           artifacts: |
-            dist/${{ steps.pack.outputs.file }}
+            release-assets/*
             install.sh
           skipIfReleaseExists: true
