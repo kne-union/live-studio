@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import LiveComponentEditor from '@kne/live-component-editor';
+import { renderKneModal } from './kne-render-modal';
 import LiveComponentView from '@kne/live-component-view';
 import './kne-styles';
 import './preview.css';
@@ -120,6 +121,7 @@ function SandboxApp() {
             defaultMod="mix"
             history={historyStore}
             onChange={content => post({ channel: CHANNEL, type: 'dirty', dirty: content !== baselineRef.current })}
+            renderModal={renderKneModal}
             className={`editor-host${editing ? '' : ' is-hidden'}`}
           />
         )}
