@@ -9,6 +9,18 @@
 - **设置页**：默认运行模式、界面语言（中文 / English）、主题色、远程组件（`remotes` / `moduleUrls`）、工具库 `libs`（内置开关 + 自定义脚本），持久化到 `localStorage`
 - **全局主题与国际化**：最外层 `PureGlobal` + `GlobalBridge` 同步 `locale` / `themeColor`，自动加载 `@kne/*` 各包自带语言包并补齐编辑器缺失文案
 
+## 安装（macOS）
+
+一行命令安装最新版（自动清除下载隔离属性，无需手动放行 Gatekeeper）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/kne-union/live-studio/master/install.sh | sh
+```
+
+可选环境变量：`LIVE_STUDIO_VERSION=0.1.0` 指定版本、`INSTALL_DIR=~/Applications` 指定安装目录、`LIVE_STUDIO_NO_OPEN=1` 安装后不自动打开。
+
+也可在 [Releases](https://github.com/kne-union/live-studio/releases) 手动下载 zip。当前构建为 ad-hoc 签名、未做 Apple 公证，手动下载后首次打开需「右键 → 打开」，或执行 `xattr -dr com.apple.quarantine "/Applications/Live Studio.app"`。
+
 ## 开发
 
 ```bash
@@ -28,6 +40,8 @@ tinyjs build        # 打包 macOS .app（产物 dist/Live Studio.app）
 | `src/preview.tsx` / `preview.html` / `src/protocol.ts` | 沙箱页与白名单 `postMessage` 协议 |
 | `src/app-settings.tsx` / `src/settings-page.tsx` | PureGlobal 与设置页、`preset` 的 libs/remotes 注入 |
 | `src/i18n.ts` | 各包语言包加载与缺失文案补齐 |
+| `install.sh` | macOS 一键安装脚本（下载 Release、解压、清除隔离属性、安装到 `/Applications`） |
+| `.github/workflows/publish.yml` | PR 合并到 `master` 后自动构建 `.app`、打包并在 Release 发布 zip 与安装脚本 |
 
 ## 安全说明
 
