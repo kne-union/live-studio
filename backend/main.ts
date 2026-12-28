@@ -16,6 +16,7 @@ const MIME: Record<string, string> = {
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
 };
 
 // 冷启动时页面可能还没加载，先缓存 OS 传入的 .live 文件，页面就绪后主动拉取

@@ -118,6 +118,7 @@ const DEFAULT_PRESET_REMOTES: Record<string, RemoteConfig> = {
   default: { ...KNE_REMOTE_REGISTRY, defaultVersion: '0.7.20' },
   'components-core': { ...KNE_REMOTE_REGISTRY, defaultVersion: '0.7.20' },
   'components-iconfont': { ...KNE_REMOTE_REGISTRY, defaultVersion: '0.2.1' },
+  'components-thirdparty': { ...KNE_REMOTE_REGISTRY, defaultVersion: 'latest' },
 };
 preset({ remotes: DEFAULT_PRESET_REMOTES });
 

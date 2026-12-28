@@ -11,11 +11,21 @@ body,
 
 .sandbox-root {
   box-sizing: border-box;
+  position: relative;
 }
 
 .editor-host {
   height: 100%;
   width: 100%;
+}
+
+/* 查看模式下保留编辑器挂载以维持当前文件/撤销状态，仅隐藏；保持尺寸避免 Monaco 布局塌陷 */
+.editor-host.is-hidden {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: -1;
 }
 
 .viewer-host {

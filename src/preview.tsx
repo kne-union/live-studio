@@ -2,8 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import LiveComponentEditor from '@kne/live-component-editor';
 import LiveComponentView from '@kne/live-component-view';
-import '@kne/live-package/dist/index.css';
-import '@kne/live-component-editor/dist/index.css';
+import './kne-styles';
 import './preview.css';
 import { AppSettingsProvider, type SettingsState } from './app-settings';
 import { CHANNEL, isHostMessage, type SandboxMessage } from './protocol';
@@ -36,12 +35,15 @@ function post(msg: SandboxMessage) {
 function SandboxApp() {
   const editorRef = useRef<{ getValue: () => string } | null>(null);
   const [editing, setEditing] = useState(false);
+  const [editorOpened, setEditorOpened] = useState(false);
   const [docKey, setDocKey] = useState(0);
   const [defaultValue, setDefaultValue] = useState<string | undefined>(undefined);
   const [viewContent, setViewContent] = useState('');
   const [viewKey, setViewKey] = useState(0);
   const [initial, setInitial] = useState<Partial<SettingsState> | undefined>();
   const docKeyRef = useRef('draft:未命名.live');
+  const editingRef = useRef(false);
+  const baselineRef = useRef('');
   const historyStore = useMemo(() => createProxyHistoryStore(() => docKeyRef.current, post), []);
 
   useEffect(() => {
@@ -54,8 +56,15 @@ function SandboxApp() {
         setViewContent(msg.content);
         setDocKey(key => key + 1);
         setViewKey(key => key + 1);
+      } else if (msg.type === 'saved') {
+        baselineRef.current = msg.content;
+      } else if (msg.type === 'preview-content') {
+        setViewContent(msg.content);
+        setViewKey(key => key + 1);
       } else if (msg.type === 'editor-mode') {
+        editingRef.current = msg.editing;
         setEditing(msg.editing);
+        if (msg.editing) setEditorOpened(true);
       } else if (msg.type === 'settings') {
         setInitial({
           locale: msg.locale,
@@ -66,11 +75,12 @@ function SandboxApp() {
           customLibs: JSON.parse(msg.customLibs),
         });
       } else if (msg.type === 'request-value') {
+        const value = editingRef.current ? editorRef.current?.getValue() : undefined;
         post({
           channel: CHANNEL,
           type: 'value',
           requestId: msg.requestId,
-          content: editorRef.current?.getValue() ?? viewContent,
+          content: value ?? viewContent,
         });
       } else if (msg.type === 'history-response') {
         historyStore.handleResponse(msg);
@@ -80,21 +90,40 @@ function SandboxApp() {
     post({ channel: CHANNEL, type: 'ready', tinyPresent });
 
     return () => window.removeEventListener('message', onMessage);
-  }, [historyStore]);
+  }, [historyStore, viewContent]);
+
+  // 沙箱 iframe 内的快捷键不会冒泡到宿主，捕获后由宿主统一执行保存/完成
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
+      const key = event.key.toLowerCase();
+      if (key === 's') {
+        event.preventDefault();
+        post({ channel: CHANNEL, type: 'shortcut', action: 'save' });
+      } else if (key === 'enter') {
+        event.preventDefault();
+        post({ channel: CHANNEL, type: 'shortcut', action: 'finish' });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, []);
 
   return (
     <AppSettingsProvider initial={initial}>
       <div className="sandbox-root">
-        {editing ? (
+        {editorOpened && defaultValue !== undefined && (
           <LiveComponentEditor
             key={docKey}
             ref={editorRef}
             defaultValue={defaultValue}
             defaultMod="mix"
             history={historyStore}
-            className="editor-host"
+            onChange={content => post({ channel: CHANNEL, type: 'dirty', dirty: content !== baselineRef.current })}
+            className={`editor-host${editing ? '' : ' is-hidden'}`}
           />
-        ) : (
+        )}
+        {!editing && (
           <div className="viewer-host">
             <LiveComponentView key={viewKey} content={viewContent} />
           </div>

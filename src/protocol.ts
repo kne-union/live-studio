@@ -28,11 +28,15 @@ export type HostMessage =
   | { channel: typeof CHANNEL; type: 'editor-mode'; editing: boolean }
   | { channel: typeof CHANNEL; type: 'request-value'; requestId: number }
   | { channel: typeof CHANNEL; type: 'history-response'; requestId: number; ok: boolean; result?: unknown; error?: string }
+  | { channel: typeof CHANNEL; type: 'preview-content'; content: string }
+  | { channel: typeof CHANNEL; type: 'saved'; content: string }
   | ({ channel: typeof CHANNEL; type: 'settings' } & SettingsPayload);
 
 export type SandboxMessage =
   | { channel: typeof CHANNEL; type: 'ready'; tinyPresent: boolean }
   | { channel: typeof CHANNEL; type: 'value'; requestId: number; content: string }
+  | { channel: typeof CHANNEL; type: 'shortcut'; action: 'save' | 'finish' }
+  | { channel: typeof CHANNEL; type: 'dirty'; dirty: boolean }
   | {
       channel: typeof CHANNEL;
       type: 'history-request';
@@ -50,7 +54,8 @@ function isHistoryRecord(value: unknown): value is HistoryRecord {
   if (!value || typeof value !== 'object') return false;
   const rec = value as Record<string, unknown>;
   const strings = ['afterId', 'action', 'label', 'path', 'content'];
-  if (!strings.every(key => rec[key] === undefined || typeof rec[key] === 'string')) return false;
+  // 编辑器在基线快照等场景会把 afterId 传 null，需与 undefined 一并视为可空字符串字段
+  if (!strings.every(key => rec[key] == null || typeof rec[key] === 'string')) return false;
   try {
     return JSON.stringify(rec).length <= MAX_HISTORY_PAYLOAD;
   } catch {
@@ -64,6 +69,8 @@ export function isSandboxMessage(value: unknown): value is SandboxMessage {
   if (msg.channel !== CHANNEL) return false;
   if (msg.type === 'ready') return typeof msg.tinyPresent === 'boolean';
   if (msg.type === 'value') return typeof msg.requestId === 'number' && typeof msg.content === 'string';
+  if (msg.type === 'shortcut') return msg.action === 'save' || msg.action === 'finish';
+  if (msg.type === 'dirty') return typeof msg.dirty === 'boolean';
   if (msg.type === 'history-request') {
     return typeof msg.requestId === 'number'
       && HISTORY_METHODS.includes(msg.method as HistoryMethod)
@@ -88,6 +95,8 @@ export function isHostMessage(value: unknown): value is HostMessage {
       && (msg.path === null || typeof msg.path === 'string');
   }
   if (msg.type === 'editor-mode') return typeof msg.editing === 'boolean';
+  if (msg.type === 'preview-content') return typeof msg.content === 'string';
+  if (msg.type === 'saved') return typeof msg.content === 'string';
   if (msg.type === 'request-value') return typeof msg.requestId === 'number';
   if (msg.type === 'history-response') {
     return typeof msg.requestId === 'number'

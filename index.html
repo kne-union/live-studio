@@ -5,7 +5,8 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Live Studio</title>
-    <!-- poc-probe -->
+    <!-- 代码编辑器资源随应用本地打包，不依赖外部 CDN -->
+    <script>window.MONACO_EDITOR_DIR = location.origin + '/monaco';</script>
   </head>
   <body>
     <div id="root"></div>

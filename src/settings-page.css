@@ -112,6 +112,24 @@
   padding: 16px 18px;
 }
 
+.cdn-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.cdn-controls > .ant-select {
+  flex: 0 0 220px;
+  max-width: 100%;
+}
+
+.cdn-controls > .ant-input {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
 .setting-meta {
   display: flex;
   flex-direction: column;

@@ -1,0 +1,7 @@
+/* @kne/live-package / @kne/live-component-editor 的代码区容器带圆角与 overflow:hidden，
+ * Monaco 聚焦边框紧贴边缘时会被圆角截断；留出内边距让编辑器完整显示，同时保留圆角卡片外观。 */
+.kne-live-package_sH6UO,
+.kne-live-component-editor_Czl2m {
+  padding: 10px;
+  box-sizing: border-box;
+}
