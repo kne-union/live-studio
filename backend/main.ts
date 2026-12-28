@@ -22,6 +22,102 @@ const MIME: Record<string, string> = {
 const pendingFiles: string[] = [];
 let sandboxUrl: string | null = null;
 
+// 历史记录保存在本机应用数据目录，与编辑器 history 自定义存储接口一一对应
+const HISTORY_MAX_ENTRIES = 50;
+const HISTORY_MAX_BYTES = 8 * 1024 * 1024;
+
+type HistoryScope = { siteHost?: string; fileId?: string };
+type HistoryRecord = {
+  afterId?: string;
+  action?: string;
+  label?: string;
+  path?: string;
+  content?: string;
+};
+type HistoryEntry = {
+  id: string;
+  createdAt: number;
+  action: string;
+  label: string;
+  path: string;
+  content: string;
+};
+
+function summaryOf(entry: HistoryEntry) {
+  return {
+    id: entry.id,
+    createdAt: entry.createdAt,
+    action: entry.action,
+    label: entry.label,
+    path: entry.path || '',
+  };
+}
+
+function historyFile(scope: HistoryScope | undefined): string {
+  const key = `${scope?.siteHost || 'draft'}:${scope?.fileId || 'session'}`;
+  const safe = key.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 80);
+  let hash = 2166136261;
+  for (let i = 0; i < key.length; i++) {
+    hash = ((hash ^ key.charCodeAt(i)) * 16777619) | 0;
+  }
+  return `${safe}-${(hash >>> 0).toString(16)}.json`;
+}
+
+async function historyDir(app: TinyApp): Promise<string> {
+  const paths = await app.paths();
+  const data = paths && paths.data;
+  if (!data) throw new Error('app data path unavailable');
+  return data + '/history';
+}
+
+async function readHistory(app: TinyApp, scope?: HistoryScope): Promise<{ entries: HistoryEntry[] }> {
+  try {
+    const dir = await historyDir(app);
+    const bytes = await tjs.readFile(dir + '/' + historyFile(scope));
+    const parsed = JSON.parse(new TextDecoder().decode(bytes));
+    if (parsed && Array.isArray(parsed.entries)) return parsed;
+  } catch {
+    // 首次访问或文件损坏时按空记录处理
+  }
+  return { entries: [] };
+}
+
+function trimHistoryEntries(entries: HistoryEntry[], maxEntries: number, maxBytes: number): HistoryEntry[] {
+  let next = entries.slice(-Math.max(1, Math.min(maxEntries, HISTORY_MAX_ENTRIES)));
+  const limit = Math.max(1024, Math.min(maxBytes, HISTORY_MAX_BYTES));
+  while (next.length > 1 && JSON.stringify(next).length > limit) {
+    next = next.slice(1);
+  }
+  return next;
+}
+
+async function writeHistory(
+  app: TinyApp,
+  scope: HistoryScope | undefined,
+  entries: HistoryEntry[],
+  maxEntries = HISTORY_MAX_ENTRIES,
+  maxBytes = HISTORY_MAX_BYTES,
+): Promise<HistoryEntry[]> {
+  const dir = await historyDir(app);
+  await tjs.makeDir(dir, { recursive: true });
+  const file = dir + '/' + historyFile(scope);
+  if (!entries.length) {
+    await tjs.writeFile(file, JSON.stringify({ entries: [] }));
+    return [];
+  }
+  let next = trimHistoryEntries(entries, maxEntries, maxBytes);
+  while (next.length) {
+    try {
+      await tjs.writeFile(file, JSON.stringify({ entries: next }));
+      return next;
+    } catch (error) {
+      if (next.length === 1) throw error;
+      next = next.slice(1);
+    }
+  }
+  return [];
+}
+
 function assertTrusted(meta: TinyApiMeta) {
   if (meta.window !== 'main' || !ALLOWED_ORIGINS.includes(meta.origin)) {
     throw new Error('forbidden origin');
@@ -204,5 +300,53 @@ export const api: Record<string, TinyApiHandler> = {
     if (!isLivePath(path)) throw new Error('invalid file path');
     await tjs.writeFile(path, fromBase64(base64));
     return { path, name: baseName(path) };
+  },
+
+  historyList: async ({ scope }: { scope?: HistoryScope }, app: TinyApp, meta) => {
+    assertTrusted(meta);
+    const { entries } = await readHistory(app, scope);
+    return { entries: entries.map(summaryOf) };
+  },
+
+  historyGet: async ({ scope, id }: { scope?: HistoryScope; id: string }, app: TinyApp, meta) => {
+    assertTrusted(meta);
+    const { entries } = await readHistory(app, scope);
+    return entries.find(entry => entry.id === id) || null;
+  },
+
+  historyAppend: async (
+    { scope, record, maxEntries, maxBytes }: { scope?: HistoryScope; record: HistoryRecord; maxEntries?: number; maxBytes?: number },
+    app: TinyApp,
+    meta,
+  ) => {
+    assertTrusted(meta);
+    const { entries } = await readHistory(app, scope);
+    const afterIndex = record.afterId
+      ? entries.findIndex(entry => entry.id === record.afterId)
+      : entries.length - 1;
+    const kept = afterIndex >= 0 ? entries.slice(0, afterIndex + 1) : [];
+    const entry: HistoryEntry = {
+      id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+      createdAt: Date.now(),
+      action: record.action || 'edit',
+      label: record.label || '',
+      path: record.path || '',
+      content: record.content || '',
+    };
+    await writeHistory(app, scope, kept.concat(entry), maxEntries, maxBytes);
+    return summaryOf(entry);
+  },
+
+  historyRemove: async ({ scope, id }: { scope?: HistoryScope; id: string }, app: TinyApp, meta) => {
+    assertTrusted(meta);
+    const { entries } = await readHistory(app, scope);
+    await writeHistory(app, scope, entries.filter(entry => entry.id !== id));
+    return true;
+  },
+
+  historyClear: async ({ scope }: { scope?: HistoryScope }, app: TinyApp, meta) => {
+    assertTrusted(meta);
+    await writeHistory(app, scope, []);
+    return true;
   }
 };

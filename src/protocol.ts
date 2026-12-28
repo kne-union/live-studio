@@ -13,14 +13,50 @@ export type SettingsPayload = {
   customLibs: string;
 };
 
+export type HistoryScope = { siteHost?: string; fileId?: string };
+export type HistoryRecord = {
+  afterId?: string;
+  action?: string;
+  label?: string;
+  path?: string;
+  content?: string;
+};
+export type HistoryMethod = 'list' | 'get' | 'append' | 'remove' | 'clear';
+
 export type HostMessage =
   | { channel: typeof CHANNEL; type: 'loaded'; content: string; name: string; path: string | null }
+  | { channel: typeof CHANNEL; type: 'editor-mode'; editing: boolean }
   | { channel: typeof CHANNEL; type: 'request-value'; requestId: number }
+  | { channel: typeof CHANNEL; type: 'history-response'; requestId: number; ok: boolean; result?: unknown; error?: string }
   | ({ channel: typeof CHANNEL; type: 'settings' } & SettingsPayload);
 
 export type SandboxMessage =
   | { channel: typeof CHANNEL; type: 'ready'; tinyPresent: boolean }
-  | { channel: typeof CHANNEL; type: 'value'; requestId: number; content: string };
+  | { channel: typeof CHANNEL; type: 'value'; requestId: number; content: string }
+  | {
+      channel: typeof CHANNEL;
+      type: 'history-request';
+      requestId: number;
+      method: HistoryMethod;
+      scope: HistoryScope;
+      id?: string;
+      record?: HistoryRecord;
+    };
+
+const HISTORY_METHODS: HistoryMethod[] = ['list', 'get', 'append', 'remove', 'clear'];
+const MAX_HISTORY_PAYLOAD = 8 * 1024 * 1024;
+
+function isHistoryRecord(value: unknown): value is HistoryRecord {
+  if (!value || typeof value !== 'object') return false;
+  const rec = value as Record<string, unknown>;
+  const strings = ['afterId', 'action', 'label', 'path', 'content'];
+  if (!strings.every(key => rec[key] === undefined || typeof rec[key] === 'string')) return false;
+  try {
+    return JSON.stringify(rec).length <= MAX_HISTORY_PAYLOAD;
+  } catch {
+    return false;
+  }
+}
 
 export function isSandboxMessage(value: unknown): value is SandboxMessage {
   if (!value || typeof value !== 'object') return false;
@@ -28,6 +64,13 @@ export function isSandboxMessage(value: unknown): value is SandboxMessage {
   if (msg.channel !== CHANNEL) return false;
   if (msg.type === 'ready') return typeof msg.tinyPresent === 'boolean';
   if (msg.type === 'value') return typeof msg.requestId === 'number' && typeof msg.content === 'string';
+  if (msg.type === 'history-request') {
+    return typeof msg.requestId === 'number'
+      && HISTORY_METHODS.includes(msg.method as HistoryMethod)
+      && Boolean(msg.scope && typeof msg.scope === 'object' && !Array.isArray(msg.scope))
+      && (msg.id === undefined || typeof msg.id === 'string')
+      && (msg.record === undefined || isHistoryRecord(msg.record));
+  }
   return false;
 }
 
@@ -44,7 +87,13 @@ export function isHostMessage(value: unknown): value is HostMessage {
     return typeof msg.content === 'string' && typeof msg.name === 'string'
       && (msg.path === null || typeof msg.path === 'string');
   }
+  if (msg.type === 'editor-mode') return typeof msg.editing === 'boolean';
   if (msg.type === 'request-value') return typeof msg.requestId === 'number';
+  if (msg.type === 'history-response') {
+    return typeof msg.requestId === 'number'
+      && typeof msg.ok === 'boolean'
+      && (msg.error === undefined || typeof msg.error === 'string');
+  }
   if (msg.type === 'settings') {
     return (msg.locale === 'zh-CN' || msg.locale === 'en-US')
       && typeof msg.themeColor === 'string'

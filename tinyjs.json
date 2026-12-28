@@ -9,6 +9,11 @@
   "readAccess": true,
   "fileExtensions": ["live"],
   "logFile": true,
+  "chrome": {
+    "frame": false,
+    "windowControls": ["close", "minimize", "maximize"],
+    "acceptsFirstMouse": true
+  },
   "api": {
     "disable": ["*"],
     "enable": [
@@ -26,7 +31,12 @@
       "takeOpenedFiles",
       "event.files-opened",
       "getSandboxUrl",
-      "reportProbe"
+      "reportProbe",
+      "historyList",
+      "historyGet",
+      "historyAppend",
+      "historyRemove",
+      "historyClear"
     ]
   },
   "backend": "backend/main.ts",
