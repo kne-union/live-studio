@@ -121,7 +121,6 @@ const TEXT = {
     siteHost: '站点地址（URL）',
     siteAppId: 'appId（可选，站点需要签名认证时填写）',
     siteSecretKey: 'secretKey（可选，站点需要签名认证时填写）',
-    siteCredentialHint: '凭据保存在本机设置中，仅用于为 live-studio 生成签名头',
     siteTest: '测试',
     siteTesting: '测试中…',
     siteTestOk: '站点已连通，支持以下功能：',
@@ -219,7 +218,6 @@ const TEXT = {
     siteHost: 'Site URL',
     siteAppId: 'appId (optional, required when the site uses signature auth)',
     siteSecretKey: 'secretKey (optional, required when the site uses signature auth)',
-    siteCredentialHint: 'Credentials are stored in local settings and only used by live-studio to sign requests',
     siteTest: 'Test',
     siteTesting: 'Testing…',
     siteTestOk: 'Site reachable with the following capabilities:',
@@ -913,7 +911,6 @@ const SettingsPage = forwardRef<SettingsPageHandle>(function SettingsPage(_props
                 <Button type="dashed" icon={<PlusOutlined />} onClick={() => openSiteModal()}>{t.addSite}</Button>
               </div>
             </div>
-            <Alert type="info" showIcon message={t.siteCredentialHint} />
           </div>
         )}
 
@@ -1061,10 +1058,10 @@ const SettingsPage = forwardRef<SettingsPageHandle>(function SettingsPage(_props
             <Input placeholder="https://api.example.com/api/v1/live-components-site/ABC" />
           </Form.Item>
           <Form.Item name="appId" label={t.siteAppId}>
-            <Input autoComplete="off" />
+            <Input placeholder="your-app-id" autoComplete="off" />
           </Form.Item>
           <Form.Item name="secretKey" label={t.siteSecretKey}>
-            <Input.Password autoComplete="off" />
+            <Input.Password placeholder="your-secret-key" autoComplete="off" />
           </Form.Item>
           <div className="settings-modal-actions">
             <Button loading={siteTesting} onClick={() => void handleTestSite()}>{siteTesting ? t.siteTesting : t.siteTest}</Button>
