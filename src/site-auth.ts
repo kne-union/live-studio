@@ -1,0 +1,238 @@
+/** live-studio 站点配置与签名认证（密钥与签名头生成均留在本层，不进入 editor 层） */
+
+export interface SiteCapabilities {
+  ai?: boolean;
+  fileTree?: boolean;
+  fileWrite?: boolean;
+  contentShare?: boolean;
+  history?: boolean;
+  auth?: Record<string, unknown>;
+}
+
+export interface StudioSite {
+  id: string;
+  name: string;
+  host: string;
+  appId?: string;
+  secretKey?: string;
+  capabilities?: SiteCapabilities;
+}
+
+export type SiteTestResult = {
+  ok: boolean;
+  reason?: 'unauthorized' | 'forbidden' | 'invalid' | 'error';
+  status?: number;
+  message?: string;
+  info?: { name?: string; status?: string; defaultPermission?: string };
+  capabilities?: SiteCapabilities;
+};
+
+const SIGNATURE_EXPIRE_SECONDS = 180; // 与 @kne/fastify-signature 默认有效期一致
+const CAPABILITY_KEYS = ['ai', 'fileTree', 'fileWrite', 'contentShare', 'history'] as const;
+const SIGNATURE_HEADER_NAMES = [
+  'x-openapi-appid',
+  'x-openapi-timestamp',
+  'x-openapi-expire',
+  'x-openapi-signature',
+] as const;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+export function normalizeHost(value: unknown): string {
+  return String(value ?? '').trim().replace(/\/+$/, '');
+}
+
+function normalizeCapabilities(value: unknown): SiteCapabilities {
+  if (!isRecord(value)) return {};
+  const result: SiteCapabilities = {};
+  CAPABILITY_KEYS.forEach(key => {
+    if (typeof value[key] === 'boolean') result[key] = value[key] as boolean;
+  });
+  if (isRecord(value.auth)) result.auth = value.auth;
+  return result;
+}
+
+export function normalizeSites(raw: unknown): StudioSite[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter(isRecord)
+    .map((item, index) => {
+      const host = normalizeHost(item.host);
+      if (!host) return null;
+      const site: StudioSite = {
+        id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `site-${index}-${host}`,
+        name: String(item.name ?? '').trim() || host,
+        host,
+      };
+      if (typeof item.appId === 'string' && item.appId.trim()) site.appId = item.appId.trim();
+      if (typeof item.secretKey === 'string' && item.secretKey) site.secretKey = item.secretKey;
+      const capabilities = normalizeCapabilities(item.capabilities);
+      if (Object.keys(capabilities).length) site.capabilities = capabilities;
+      return site;
+    })
+    .filter((item): item is StudioSite => Boolean(item))
+    .filter((item, index, list) => list.findIndex(other => other.host === item.host) === index);
+}
+
+function toHex(buffer: ArrayBuffer): string {
+  return Array.from(new Uint8Array(buffer))
+    .map(byte => byte.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+/** 按 @kne/fastify-signature 规则现签 x-openapi-* 请求头 */
+export async function createSignatureHeaders(
+  site: Pick<StudioSite, 'appId' | 'secretKey'>,
+  expireInSeconds = SIGNATURE_EXPIRE_SECONDS,
+): Promise<Record<string, string>> {
+  if (!site?.appId || !site?.secretKey) return {};
+  if (typeof crypto === 'undefined' || !crypto.subtle) {
+    throw new Error('当前环境不支持 Web Crypto，无法生成签名');
+  }
+  const timestamp = Math.floor(Date.now() / 1000);
+  const expire = timestamp + expireInSeconds;
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(String(site.secretKey)),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const signature = toHex(
+    await crypto.subtle.sign('HMAC', key, encoder.encode(`${site.appId}|${timestamp}|${expire}`)),
+  );
+  return {
+    'x-openapi-appid': String(site.appId),
+    'x-openapi-timestamp': String(timestamp),
+    'x-openapi-expire': String(expire),
+    'x-openapi-signature': signature,
+  };
+}
+
+/** 由 live-studio 提供给编辑器的签名头回调（按 host 查找本地站点并现签） */
+export function createGetSignatureHeaders(getSites: () => StudioSite[]) {
+  return async (host: string): Promise<Record<string, string>> => {
+    const normalized = normalizeHost(host);
+    const site = getSites().find(item => item.host === normalized);
+    return site ? createSignatureHeaders(site) : {};
+  };
+}
+
+/** 匹配 URL 归属的站点（最长 host 前缀优先） */
+export function findSiteForUrl(url: string, sites: StudioSite[]): StudioSite | null {
+  let absolute: string;
+  try {
+    absolute = new URL(url, typeof window !== 'undefined' ? window.location.href : 'http://localhost').href;
+  } catch {
+    return null;
+  }
+  let matched: StudioSite | null = null;
+  sites.forEach(site => {
+    if (!site.host || !/^https?:\/\//i.test(site.host)) return;
+    if (absolute === site.host || absolute.startsWith(`${site.host}/`)) {
+      if (!matched || site.host.length > matched.host.length) matched = site;
+    }
+  });
+  return matched;
+}
+
+/**
+ * 安装全局 fetch 拦截器：给已配置站点的请求注入 x-openapi-* 签名头。
+ * 兼容当前 npm 版 @kne/live-component-editor（尚未透传 getSignatureHeaders），
+ * 包括 AI SSE 在内的所有 fetch 请求都会自动带上签名头。
+ */
+export function installSiteFetchInterceptor(getSites: () => StudioSite[]): () => void {
+  if (typeof window === 'undefined' || typeof window.fetch !== 'function') return () => {};
+  const originalFetch = window.fetch.bind(window);
+  const wrapped: typeof window.fetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    const site = findSiteForUrl(url, getSites());
+    if (!site) return originalFetch(input, init);
+    try {
+      const headers = new Headers(init?.headers || (typeof Request !== 'undefined' && input instanceof Request ? input.headers : undefined));
+      const hasSignature = SIGNATURE_HEADER_NAMES.some(name => headers.has(name));
+      if (!hasSignature) {
+        const signature = await createSignatureHeaders(site);
+        Object.entries(signature).forEach(([name, value]) => headers.set(name, value));
+      }
+      return originalFetch(input, { ...(init || {}), headers });
+    } catch (error) {
+      console.error('[live-studio] sign site request failed', error);
+      return originalFetch(input, init);
+    }
+  };
+  window.fetch = wrapped;
+  return () => {
+    if (window.fetch === wrapped) window.fetch = originalFetch;
+  };
+}
+
+export function resolveSiteCapabilities(site: Pick<StudioSite, 'capabilities'> | null, info?: unknown): SiteCapabilities {
+  const infoRecord = isRecord(info) ? info : {};
+  const payload = isRecord(infoRecord.data) ? infoRecord.data : infoRecord;
+  const result: SiteCapabilities = normalizeCapabilities(payload.capabilities);
+  if (typeof payload.aiEnabled === 'boolean' && typeof result.ai !== 'boolean') {
+    result.ai = payload.aiEnabled;
+  }
+  return { ...normalizeCapabilities(site?.capabilities), ...result };
+}
+
+function unwrapData(payload: unknown): unknown {
+  if (isRecord(payload) && 'data' in payload) return payload.data;
+  return payload;
+}
+
+async function requestJson(url: string, headers: Record<string, string>): Promise<{ status: number; data: unknown }> {
+  const response = await fetch(url, { headers });
+  let body: unknown = null;
+  try {
+    body = await response.json();
+  } catch {
+    // 忽略非 JSON 响应
+  }
+  if (!response.ok) {
+    const err = isRecord(body) ? (body.message || body.msg || body.error) : undefined;
+    const error = new Error(String(err || `Request failed: ${response.status}`)) as Error & { status?: number };
+    error.status = response.status;
+    throw error;
+  }
+  return { status: response.status, data: unwrapData(body) };
+}
+
+/** 测试站点连通性并探测支持的能力（/info + /getFolderTree） */
+export async function testSiteConnection(site: StudioSite): Promise<SiteTestResult> {
+  const host = normalizeHost(site.host);
+  if (!host) return { ok: false, reason: 'error', message: '站点地址不能为空' };
+  try {
+    const headers = await createSignatureHeaders(site);
+    const infoRes = await requestJson(`${host}/info`, headers);
+    const info = isRecord(infoRes.data) ? infoRes.data : {};
+    const treeRes = await requestJson(`${host}/getFolderTree`, headers);
+    const tree = Array.isArray(treeRes.data) ? treeRes.data : null;
+    if (!tree) return { ok: false, reason: 'invalid', status: treeRes.status, message: '文件树格式无效' };
+    const capabilities = resolveSiteCapabilities(site, info);
+    if (tree.length && typeof capabilities.fileWrite !== 'boolean') {
+      const hasWritable = (nodes: unknown[]): boolean => nodes.some(node =>
+        isRecord(node) && (node.permission === 'rw' || (Array.isArray(node.children) && hasWritable(node.children))),
+      );
+      capabilities.fileWrite = hasWritable(tree);
+    }
+    return {
+      ok: true,
+      status: infoRes.status,
+      info: {
+        name: typeof info.name === 'string' ? info.name : undefined,
+        status: typeof info.status === 'string' ? info.status : undefined,
+        defaultPermission: typeof info.defaultPermission === 'string' ? info.defaultPermission : undefined,
+      },
+      capabilities,
+    };
+  } catch (error) {
+    const err = error as Error & { status?: number };
+    const reason = err.status === 401 ? 'unauthorized' : err.status === 403 ? 'forbidden' : 'error';
+    return { ok: false, reason, status: err.status, message: err.message };
+  }
+}

@@ -5,6 +5,7 @@ import {
   AppstoreOutlined,
   BgColorsOutlined,
   CheckCircleFilled,
+  CloudServerOutlined,
   CloseCircleFilled,
   DeleteOutlined,
   EditOutlined,
@@ -31,6 +32,7 @@ import {
   type Mode,
   type RemoteConfig,
 } from './app-settings';
+import { normalizeHost, testSiteConnection, type SiteCapabilities, type SiteTestResult, type StudioSite } from './site-auth';
 import type { Rule } from 'antd/es/form';
 import type { TextAreaRef } from 'antd/es/input/TextArea';
 import './settings-page.css';
@@ -110,6 +112,31 @@ const TEXT = {
     jsonDetected: '识别到远程组件',
     jsonImport: '批量导入',
     jsonImported: '已从 JSON 导入远程组件',
+    sites: '站点',
+    sitesEmpty: '尚未配置站点',
+    sitesEmptyHint: '添加站点后可在编辑页读取文件、使用 AI（若站点支持）',
+    addSite: '添加站点',
+    editSite: '编辑站点',
+    siteName: '站点名称',
+    siteHost: '站点地址（URL）',
+    siteAppId: 'appId（可选，站点需要签名认证时填写）',
+    siteSecretKey: 'secretKey（可选，站点需要签名认证时填写）',
+    siteCredentialHint: '凭据保存在本机设置中，仅用于为 live-studio 生成签名头',
+    siteTest: '测试',
+    siteTesting: '测试中…',
+    siteTestOk: '站点已连通，支持以下功能：',
+    siteTestUnauthorized: '鉴权失败：请检查 appId / secretKey（{msg}）',
+    siteTestForbidden: '站点已关闭或无权访问（{msg}）',
+    siteTestFail: '测试失败（{msg}）',
+    siteCapAi: 'AI 生成',
+    siteCapFileTree: '文件树',
+    siteCapFileWrite: '文件写入',
+    siteCapContentShare: '内容分享',
+    siteCapHistory: '历史记录',
+    hostRequired: '请输入站点地址',
+    hostInvalid: '请输入有效的 http(s) 地址',
+    siteDuplicate: '该站点地址已存在',
+    deleteSiteConfirm: '删除该站点配置？',
   },
   'en-US': {
     title: 'Settings',
@@ -183,6 +210,31 @@ const TEXT = {
     jsonDetected: 'Detected remotes',
     jsonImport: 'Import all',
     jsonImported: 'Remotes imported from JSON',
+    sites: 'Sites',
+    sitesEmpty: 'No sites configured',
+    sitesEmptyHint: 'Add a site to browse files and use AI (if supported by the site)',
+    addSite: 'Add site',
+    editSite: 'Edit site',
+    siteName: 'Site name',
+    siteHost: 'Site URL',
+    siteAppId: 'appId (optional, required when the site uses signature auth)',
+    siteSecretKey: 'secretKey (optional, required when the site uses signature auth)',
+    siteCredentialHint: 'Credentials are stored in local settings and only used by live-studio to sign requests',
+    siteTest: 'Test',
+    siteTesting: 'Testing…',
+    siteTestOk: 'Site reachable with the following capabilities:',
+    siteTestUnauthorized: 'Authentication failed: check appId / secretKey ({msg})',
+    siteTestForbidden: 'Site closed or access denied ({msg})',
+    siteTestFail: 'Test failed ({msg})',
+    siteCapAi: 'AI generation',
+    siteCapFileTree: 'File tree',
+    siteCapFileWrite: 'File write',
+    siteCapContentShare: 'Content share',
+    siteCapHistory: 'History',
+    hostRequired: 'Site URL is required',
+    hostInvalid: 'Enter a valid http(s) URL',
+    siteDuplicate: 'Site URL already exists',
+    deleteSiteConfirm: 'Delete this site configuration?',
   },
 } as const;
 
@@ -191,7 +243,8 @@ export interface SettingsPageHandle {
   reset: () => void;
 }
 
-type SettingsTab = 'general' | 'remotes' | 'libs';
+type SettingsTab = 'general' | 'remotes' | 'libs' | 'sites';
+type SiteForm = { name: string; host: string; appId?: string; secretKey?: string };
 type RemoteForm = { name: string; url?: string; tpl?: string; defaultVersion?: string; configUrl?: string };
 type LibForm = {
   source: 'npm' | 'url';
@@ -306,6 +359,22 @@ function libFromForm(form: LibForm, cdnTemplate: string): LibScriptConfig {
   };
 }
 
+const CAPABILITY_ITEMS = [
+  ['ai', 'siteCapAi'],
+  ['fileTree', 'siteCapFileTree'],
+  ['fileWrite', 'siteCapFileWrite'],
+  ['contentShare', 'siteCapContentShare'],
+  ['history', 'siteCapHistory'],
+] as const;
+
+function CapabilityTags({ capabilities, labels }: { capabilities?: SiteCapabilities; labels: Record<string, string> }) {
+  if (!capabilities) return null;
+  const tags = CAPABILITY_ITEMS.filter(([key]) => capabilities[key] === true).map(([key, labelKey]) => (
+    <Tag key={key} color="green">{labels[labelKey]}</Tag>
+  ));
+  return tags.length ? <div className="setting-cap-tags">{tags}</div> : null;
+}
+
 const SettingsPage = forwardRef<SettingsPageHandle>(function SettingsPage(_props, ref) {
   const { settings, locale, setLocale, setThemeColor, setDefaultMode, updateSettings, resetSettings } = useAppSettings();
   const t = TEXT[locale];
@@ -323,6 +392,10 @@ const SettingsPage = forwardRef<SettingsPageHandle>(function SettingsPage(_props
   const [libError, setLibError] = useState('');
   const [remoteForm] = Form.useForm<RemoteForm>();
   const [libForm] = Form.useForm<LibForm>();
+  const [siteModal, setSiteModal] = useState<{ open: boolean; original?: string }>({ open: false });
+  const [siteForm] = Form.useForm<SiteForm>();
+  const [siteTesting, setSiteTesting] = useState(false);
+  const [siteTestResult, setSiteTestResult] = useState<SiteTestResult | null>(null);
 
   useEffect(() => {
     void applyPreset(settings).then(setLibStatus);
@@ -517,6 +590,82 @@ const SettingsPage = forwardRef<SettingsPageHandle>(function SettingsPage(_props
     },
   });
 
+  const openSiteModal = (original?: StudioSite) => {
+    setSiteTestResult(null);
+    setSiteModal({ open: true, original: original?.id });
+    siteForm.setFieldsValue({
+      name: original?.name || '',
+      host: original?.host || '',
+      appId: original?.appId || '',
+      secretKey: original?.secretKey || '',
+    });
+  };
+
+  const readSiteForm = async (): Promise<StudioSite> => {
+    const values = await siteForm.validateFields();
+    return {
+      id: siteModal.original || (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `site-${Date.now()}`),
+      name: values.name.trim(),
+      host: normalizeHost(values.host),
+      appId: values.appId?.trim() || undefined,
+      secretKey: values.secretKey || undefined,
+    };
+  };
+
+  const handleTestSite = async () => {
+    setSiteTesting(true);
+    setSiteTestResult(null);
+    try {
+      const site = await readSiteForm();
+      setSiteTestResult(await testSiteConnection(site));
+    } catch (err) {
+      setSiteTestResult({ ok: false, reason: 'error', message: String(err) });
+    } finally {
+      setSiteTesting(false);
+    }
+  };
+
+  const submitSite = async () => {
+    const site = await readSiteForm();
+    if (settings.sites.some(item => item.host === site.host && item.id !== siteModal.original)) {
+      setSiteTestResult({ ok: false, reason: 'error', message: t.siteDuplicate });
+      return;
+    }
+    const original = settings.sites.find(item => item.id === siteModal.original);
+    const capabilities = siteTestResult?.ok ? siteTestResult.capabilities : original?.capabilities;
+    const next: StudioSite = capabilities ? { ...site, capabilities } : site;
+    const sites = siteModal.original
+      ? settings.sites.map(item => (item.id === siteModal.original ? next : item))
+      : [...settings.sites, next];
+    updateSettings({ sites });
+    setSiteModal({ open: false });
+    setNotice(t.saved);
+  };
+
+  const deleteSite = (id: string) => {
+    if (!window.confirm(t.deleteSiteConfirm)) return;
+    updateSettings({ sites: settings.sites.filter(item => item.id !== id) });
+    setNotice('');
+  };
+
+  const renderSiteTestResult = (result: SiteTestResult) => {
+    if (result.ok) {
+      return (
+        <>
+          <Alert type="success" showIcon message={t.siteTestOk} />
+          <CapabilityTags capabilities={result.capabilities} labels={t} />
+        </>
+      );
+    }
+    const msg = result.message || '';
+    const message = result.reason === 'unauthorized'
+      ? t.siteTestUnauthorized.replace('{msg}', msg)
+      : result.reason === 'forbidden'
+        ? t.siteTestForbidden.replace('{msg}', msg)
+        : t.siteTestFail.replace('{msg}', msg);
+    return <Alert type="error" showIcon message={message} />;
+  };
+
   return (
     <div className="settings-page">
       <aside className="settings-sidebar" data-tiny-nodrag>
@@ -533,6 +682,10 @@ const SettingsPage = forwardRef<SettingsPageHandle>(function SettingsPage(_props
           <button type="button" className={tab === 'libs' ? 'active' : ''} onClick={() => setTab('libs')}>
             <FunctionOutlined style={{ color: '#30d158' }} />
             <span>{t.libs}</span>
+          </button>
+          <button type="button" className={tab === 'sites' ? 'active' : ''} onClick={() => setTab('sites')}>
+            <CloudServerOutlined style={{ color: '#af52de' }} />
+            <span>{t.sites}</span>
           </button>
         </nav>
       </aside>
@@ -731,6 +884,39 @@ const SettingsPage = forwardRef<SettingsPageHandle>(function SettingsPage(_props
           </div>
         )}
 
+        {tab === 'sites' && (
+          <div className="settings-section">
+            <div className="settings-group">
+              <div className="settings-group-title">{t.sites}</div>
+              {settings.sites.length === 0 ? (
+                <div className="setting-empty">
+                  <Text strong>{t.sitesEmpty}</Text>
+                  <Text type="secondary">{t.sitesEmptyHint}</Text>
+                </div>
+              ) : settings.sites.map(site => (
+                <div className="setting-row" key={site.id}>
+                  <div className="setting-meta">
+                    <div className="setting-title-line">
+                      <Text strong>{site.name}</Text>
+                      {site.appId && <Tag>{site.appId}</Tag>}
+                    </div>
+                    <Text type="secondary" className="setting-hint" ellipsis title={site.host}>{site.host}</Text>
+                    <CapabilityTags capabilities={site.capabilities} labels={t} />
+                  </div>
+                  <div className="setting-row-actions">
+                    <Button size="small" type="text" aria-label={t.editSite} title={t.editSite} icon={<EditOutlined />} onClick={() => openSiteModal(site)} />
+                    <Button size="small" type="text" danger aria-label={t.confirmDelete} title={t.confirmDelete} icon={<DeleteOutlined />} onClick={() => deleteSite(site.id)} />
+                  </div>
+                </div>
+              ))}
+              <div className="setting-row is-footer">
+                <Button type="dashed" icon={<PlusOutlined />} onClick={() => openSiteModal()}>{t.addSite}</Button>
+              </div>
+            </div>
+            <Alert type="info" showIcon message={t.siteCredentialHint} />
+          </div>
+        )}
+
         {notice && <div className="settings-notice"><SafetyCertificateOutlined />{notice}</div>}
       </div>
 
@@ -844,6 +1030,50 @@ const SettingsPage = forwardRef<SettingsPageHandle>(function SettingsPage(_props
             </div>
           )}
           {libError && <Alert type="error" showIcon message={libError} />}
+        </Form>
+      </Modal>
+
+      <Modal
+        open={siteModal.open}
+        title={siteModal.original ? t.editSite : t.addSite}
+        okText={t.save}
+        onOk={() => void submitSite()}
+        onCancel={() => setSiteModal({ open: false })}
+        destroyOnHidden
+      >
+        <Form
+          form={siteForm}
+          layout="vertical"
+          className="settings-modal-form"
+          onValuesChange={() => setSiteTestResult(null)}
+        >
+          <Form.Item name="name" label={t.siteName} rules={[{ required: true, message: t.nameRequired }]}>
+            <Input placeholder="Demo" />
+          </Form.Item>
+          <Form.Item
+            name="host"
+            label={t.siteHost}
+            rules={[
+              { required: true, message: t.hostRequired },
+              { pattern: /^https?:\/\/.+/i, message: t.hostInvalid },
+            ]}
+          >
+            <Input placeholder="https://api.example.com/api/v1/live-components-site/ABC" />
+          </Form.Item>
+          <Form.Item name="appId" label={t.siteAppId}>
+            <Input autoComplete="off" />
+          </Form.Item>
+          <Form.Item name="secretKey" label={t.siteSecretKey}>
+            <Input.Password autoComplete="off" />
+          </Form.Item>
+          <div className="settings-modal-actions">
+            <Button loading={siteTesting} onClick={() => void handleTestSite()}>{siteTesting ? t.siteTesting : t.siteTest}</Button>
+          </div>
+          {siteTestResult && (
+            <div className="settings-modal-test-result">
+              {renderSiteTestResult(siteTestResult)}
+            </div>
+          )}
         </Form>
       </Modal>
     </div>

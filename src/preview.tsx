@@ -7,6 +7,7 @@ import './kne-styles';
 import './preview.css';
 import { AppSettingsProvider, type SettingsState } from './app-settings';
 import { CHANNEL, isHostMessage, type SandboxMessage } from './protocol';
+import { createGetSignatureHeaders, installSiteFetchInterceptor } from './site-auth';
 import { createProxyHistoryStore } from './history-store';
 
 // 沙箱运行在 opaque origin（sandbox="allow-scripts"），先剥离 tinyjs 注入的桥接对象，
@@ -74,6 +75,7 @@ function SandboxApp() {
           moduleUrls: JSON.parse(msg.moduleUrls),
           builtinLibs: JSON.parse(msg.builtinLibs),
           customLibs: JSON.parse(msg.customLibs),
+          sites: JSON.parse(msg.sites),
         });
       } else if (msg.type === 'request-value') {
         const value = editingRef.current ? editorRef.current?.getValue() : undefined;
@@ -92,6 +94,18 @@ function SandboxApp() {
 
     return () => window.removeEventListener('message', onMessage);
   }, [historyStore, viewContent]);
+
+  const sites = initial?.sites || [];
+  useEffect(() => installSiteFetchInterceptor(() => sites), [sites]);
+  const getSignatureHeaders = useMemo(() => createGetSignatureHeaders(() => sites), [sites]);
+  const editorSites = useMemo(
+    () => sites.map(({ host, name, capabilities }) => ({
+      host,
+      name,
+      capabilities: capabilities ? ({ ...capabilities } as Record<string, unknown>) : undefined,
+    })),
+    [sites],
+  );
 
   // 沙箱 iframe 内的快捷键不会冒泡到宿主，捕获后由宿主统一执行保存/完成
   useEffect(() => {
@@ -120,6 +134,9 @@ function SandboxApp() {
             defaultValue={defaultValue}
             defaultMod="mix"
             history={historyStore}
+            sites={editorSites.length ? editorSites : undefined}
+            getSignatureHeaders={getSignatureHeaders}
+            siteActionsOpen={false}
             onChange={content => post({ channel: CHANNEL, type: 'dirty', dirty: content !== baselineRef.current })}
             renderModal={renderKneModal}
             className={`editor-host${editing ? '' : ' is-hidden'}`}
