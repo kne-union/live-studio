@@ -19,7 +19,7 @@ import { useAppSettings, type Mode, type SettingsState } from './app-settings';
 import SettingsPage, { type SettingsPageHandle } from './settings-page';
 import { CHANNEL, isSandboxMessage, type HostMessage, type SettingsPayload } from './protocol';
 import { createNativeHistoryStore } from './history-store';
-import { createGetSignatureHeaders, installSiteFetchInterceptor } from './site-auth';
+import { installSiteFetchInterceptor } from './site-auth';
 import './App.css';
 
 const PREFIX = 'LIVEPKG1:';
@@ -163,7 +163,6 @@ export default function App() {
   const sitesRef = useRef(settings.sites);
   sitesRef.current = settings.sites;
   useEffect(() => installSiteFetchInterceptor(() => sitesRef.current), []);
-  const getSignatureHeaders = useMemo(() => createGetSignatureHeaders(() => sitesRef.current), []);
   const editorSites = useMemo(
     () => settings.sites.map(({ host, name, capabilities }) => ({
       host,
@@ -649,7 +648,6 @@ export default function App() {
                 defaultMod="mix"
                 history={historyStore}
                 sites={editorSites.length ? editorSites : undefined}
-                getSignatureHeaders={getSignatureHeaders}
                 siteActionsOpen={false}
                 onChange={markDirty}
                 renderModal={renderKneModal}

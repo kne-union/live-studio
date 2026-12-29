@@ -24,7 +24,6 @@ declare module '@kne/live-component-editor' {
     readOnly?: boolean;
     history?: boolean | object;
     sites?: Array<{ host: string; name: string; capabilities?: Record<string, unknown> }>;
-    getSignatureHeaders?: (host: string) => Promise<Record<string, string>> | Record<string, string>;
     siteActionsOpen?: boolean;
     onSiteCapabilities?: (host: string, capabilities: Record<string, unknown>) => void;
     onChange?: (value: string) => void;

@@ -7,7 +7,7 @@ import './kne-styles';
 import './preview.css';
 import { AppSettingsProvider, type SettingsState } from './app-settings';
 import { CHANNEL, isHostMessage, type SandboxMessage } from './protocol';
-import { createGetSignatureHeaders, installSiteFetchInterceptor } from './site-auth';
+import { installSiteFetchInterceptor } from './site-auth';
 import { createProxyHistoryStore } from './history-store';
 
 // 沙箱运行在 opaque origin（sandbox="allow-scripts"），先剥离 tinyjs 注入的桥接对象，
@@ -97,7 +97,6 @@ function SandboxApp() {
 
   const sites = initial?.sites || [];
   useEffect(() => installSiteFetchInterceptor(() => sites), [sites]);
-  const getSignatureHeaders = useMemo(() => createGetSignatureHeaders(() => sites), [sites]);
   const editorSites = useMemo(
     () => sites.map(({ host, name, capabilities }) => ({
       host,
@@ -135,7 +134,6 @@ function SandboxApp() {
             defaultMod="mix"
             history={historyStore}
             sites={editorSites.length ? editorSites : undefined}
-            getSignatureHeaders={getSignatureHeaders}
             siteActionsOpen={false}
             onChange={content => post({ channel: CHANNEL, type: 'dirty', dirty: content !== baselineRef.current })}
             renderModal={renderKneModal}

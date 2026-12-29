@@ -112,15 +112,6 @@ export async function createSignatureHeaders(
   };
 }
 
-/** 由 live-studio 提供给编辑器的签名头回调（按 host 查找本地站点并现签） */
-export function createGetSignatureHeaders(getSites: () => StudioSite[]) {
-  return async (host: string): Promise<Record<string, string>> => {
-    const normalized = normalizeHost(host);
-    const site = getSites().find(item => item.host === normalized);
-    return site ? createSignatureHeaders(site) : {};
-  };
-}
-
 /** 匹配 URL 归属的站点（最长 host 前缀优先） */
 export function findSiteForUrl(url: string, sites: StudioSite[]): StudioSite | null {
   let absolute: string;
@@ -139,20 +130,121 @@ export function findSiteForUrl(url: string, sites: StudioSite[]): StudioSite | n
   return matched;
 }
 
+/** 移除可能被序列化到 URL 查询串里的 x-openapi-* 参数，签名头只走请求头 */
+function stripSignatureQueryParams(url: string): string {
+  try {
+    const parsed = new URL(url, window.location.href);
+    SIGNATURE_HEADER_NAMES.forEach(name => parsed.searchParams.delete(name));
+    return parsed.href;
+  } catch {
+    return url;
+  }
+}
+
+/** 用 fetch + ReadableStream 模拟 EventSource，以支持自定义签名头 */
+function createSignedEventSource(url: string, site: StudioSite, nativeFetch: typeof window.fetch): EventSource {
+  const CONNECTING = 0;
+  const OPEN = 1;
+  const CLOSED = 2;
+  let readyState = CONNECTING;
+  let closed = false;
+  const controller = new AbortController();
+  const listeners = new Map<string, Set<(event: any) => void>>();
+  const source: any = {
+    CONNECTING,
+    OPEN,
+    CLOSED,
+    withCredentials: false,
+    onopen: null,
+    onmessage: null,
+    onerror: null,
+    get readyState() {
+      return readyState;
+    },
+    addEventListener(type: string, listener: (event: any) => void) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type)!.add(listener);
+    },
+    removeEventListener(type: string, listener: (event: any) => void) {
+      listeners.get(type)?.delete(listener);
+    },
+    close() {
+      closed = true;
+      readyState = CLOSED;
+      controller.abort();
+    }
+  };
+  const emit = (type: 'open' | 'message' | 'error', event: any) => {
+    const handler = source[`on${type}`];
+    if (typeof handler === 'function') handler.call(source, event);
+    listeners.get(type)?.forEach(listener => listener(event));
+  };
+  (async () => {
+    try {
+      const signature = await createSignatureHeaders(site);
+      const response = await nativeFetch(stripSignatureQueryParams(url), {
+        headers: { ...signature, Accept: 'text/event-stream' },
+        signal: controller.signal
+      });
+      if (!response.ok) {
+        throw new Error(`SSE request failed: ${response.status}`);
+      }
+      if (closed) return;
+      readyState = OPEN;
+      emit('open', { type: 'open' });
+      const reader = response.body?.getReader();
+      if (!reader) {
+        readyState = CLOSED;
+        emit('error', { message: 'SSE response body unavailable' });
+        return;
+      }
+      const decoder = new TextDecoder();
+      let buffer = '';
+      while (!closed) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true }).replace(/\r/g, '');
+        const frames = buffer.split('\n\n');
+        buffer = frames.pop() || '';
+        frames.forEach(frame => {
+          const data = frame
+            .split('\n')
+            .filter(line => line.startsWith('data:'))
+            .map(line => line.slice(5).replace(/^ /, ''))
+            .join('\n');
+          if (data) emit('message', { data });
+        });
+      }
+      if (!closed) {
+        readyState = CLOSED;
+        emit('error', { message: 'SSE stream ended' });
+      }
+    } catch (error) {
+      if (closed) return;
+      readyState = CLOSED;
+      console.error('[live-studio] sign site SSE failed', error);
+      emit('error', { message: error instanceof Error ? error.message : String(error) });
+    }
+  })();
+  return source as EventSource;
+}
+
 /**
- * 安装全局 fetch 拦截器：给已配置站点的请求注入 x-openapi-* 签名头。
- * 兼容当前 npm 版 @kne/live-component-editor（尚未透传 getSignatureHeaders），
- * 包括 AI SSE 在内的所有 fetch 请求都会自动带上签名头。
+ * 安装全局站点鉴权拦截器：给已配置站点的请求注入 x-openapi-* 签名头。
+ * 同时接管 fetch 与 EventSource（AI SSE 使用原生 EventSource，无法自定义请求头），
+ * 使编辑器及所有站点请求无需感知签名逻辑。
  */
 export function installSiteFetchInterceptor(getSites: () => StudioSite[]): () => void {
   if (typeof window === 'undefined' || typeof window.fetch !== 'function') return () => {};
   const originalFetch = window.fetch.bind(window);
-  const wrapped: typeof window.fetch = async (input, init) => {
+  const wrappedFetch: typeof window.fetch = async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
     const site = findSiteForUrl(url, getSites());
     if (!site) return originalFetch(input, init);
     try {
-      const headers = new Headers(init?.headers || (typeof Request !== 'undefined' && input instanceof Request ? input.headers : undefined));
+      const headers = new Headers(
+        init?.headers || (typeof Request !== 'undefined' && input instanceof Request ? input.headers : undefined),
+      );
       const hasSignature = SIGNATURE_HEADER_NAMES.some(name => headers.has(name));
       if (!hasSignature) {
         const signature = await createSignatureHeaders(site);
@@ -164,9 +256,29 @@ export function installSiteFetchInterceptor(getSites: () => StudioSite[]): () =>
       return originalFetch(input, init);
     }
   };
-  window.fetch = wrapped;
+  window.fetch = wrappedFetch;
+
+  const NativeEventSource = window.EventSource;
+  let restoreEventSource = () => {};
+  if (typeof NativeEventSource === 'function') {
+    const WrappedEventSource = function (url: string | URL, init?: EventSourceInit) {
+      const site = findSiteForUrl(String(url), getSites());
+      return site ? createSignedEventSource(String(url), site, originalFetch) : new NativeEventSource(url, init);
+    } as unknown as typeof window.EventSource;
+    Object.defineProperties(WrappedEventSource, {
+      CONNECTING: { value: NativeEventSource.CONNECTING },
+      OPEN: { value: NativeEventSource.OPEN },
+      CLOSED: { value: NativeEventSource.CLOSED }
+    });
+    window.EventSource = WrappedEventSource;
+    restoreEventSource = () => {
+      if (window.EventSource === WrappedEventSource) window.EventSource = NativeEventSource;
+    };
+  }
+
   return () => {
-    if (window.fetch === wrapped) window.fetch = originalFetch;
+    restoreEventSource();
+    if (window.fetch === wrappedFetch) window.fetch = originalFetch;
   };
 }
 
