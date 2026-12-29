@@ -1,7 +1,7 @@
 {
   "name": "live-studio",
   "private": true,
-  "version": "0.1.5",
+  "version": "0.1.6",
   "type": "module",
   "scripts": {
     "postinstall": "node scripts/patch-live-package.mjs",
@@ -13,7 +13,7 @@
   "dependencies": {
     "@ant-design/icons": "^6.3.4",
     "@kne/global-context": "^1.3.2",
-    "@kne/live-component-editor": "^0.1.4",
+    "@kne/live-component-editor": "^0.1.8",
     "@kne/live-component-view": "^0.2.4",
     "@kne/live-package": "^0.3.3",
     "@kne/react-intl": "^0.1.16",
