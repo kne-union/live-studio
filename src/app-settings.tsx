@@ -12,6 +12,7 @@ import zhCN from 'antd/locale/zh_CN';
 import enUS from 'antd/locale/en_US';
 import { getPreset, preset, PureGlobal } from '@kne/live-package';
 import { useGlobalContext } from '@kne/global-context';
+import { normalizeSites, type StudioSite } from './site-auth';
 import './i18n';
 
 export type Locale = 'zh-CN' | 'en-US';
@@ -43,6 +44,7 @@ export interface SettingsState {
   builtinLibs: { lodash: boolean; dayjs: boolean };
   customLibs: LibScriptConfig[];
   cdnTemplate: string;
+  sites: StudioSite[];
 }
 
 export const LEAPIN_CDN_TEMPLATE = 'https://cdn.leapin-ai.com/components/{name}/{version}/{file}';
@@ -165,6 +167,7 @@ export const DEFAULT_SETTINGS: SettingsState = {
   builtinLibs: { lodash: true, dayjs: true },
   customLibs: [],
   cdnTemplate: DEFAULT_CDN_TEMPLATE,
+  sites: [],
 };
 
 const STORAGE_KEY = 'live-studio.settings';
@@ -239,6 +242,7 @@ function normalizeSettings(raw: unknown): SettingsState {
     builtinLibs,
     customLibs,
     cdnTemplate,
+    sites: normalizeSites(raw.sites),
   };
 }
 
@@ -426,7 +430,7 @@ export function AppSettingsProvider({
   useEffect(() => {
     if (!initial) return;
     setSettings(prev => normalizeSettings({ ...prev, ...initial }));
-  }, [initial?.locale, initial?.themeColor, initial?.defaultMode, initial?.remotes, initial?.moduleUrls, initial?.builtinLibs, initial?.customLibs]);
+  }, [initial?.locale, initial?.themeColor, initial?.defaultMode, initial?.remotes, initial?.moduleUrls, initial?.builtinLibs, initial?.customLibs, initial?.sites]);
 
   useEffect(() => {
     void applyPreset(settings);

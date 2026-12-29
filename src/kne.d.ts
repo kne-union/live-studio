@@ -23,6 +23,9 @@ declare module '@kne/live-component-editor' {
     style?: Record<string, unknown>;
     readOnly?: boolean;
     history?: boolean | object;
+    sites?: Array<{ host: string; name: string; capabilities?: Record<string, unknown> }>;
+    siteActionsOpen?: boolean;
+    onSiteCapabilities?: (host: string, capabilities: Record<string, unknown>) => void;
     onChange?: (value: string) => void;
     renderModal?: (props: any) => ReactNode;
   }

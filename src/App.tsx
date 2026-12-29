@@ -19,6 +19,7 @@ import { useAppSettings, type Mode, type SettingsState } from './app-settings';
 import SettingsPage, { type SettingsPageHandle } from './settings-page';
 import { CHANNEL, isSandboxMessage, type HostMessage, type SettingsPayload } from './protocol';
 import { createNativeHistoryStore } from './history-store';
+import { installSiteFetchInterceptor } from './site-auth';
 import './App.css';
 
 const PREFIX = 'LIVEPKG1:';
@@ -110,6 +111,7 @@ function toSettingsPayload(state: SettingsState): SettingsPayload {
     moduleUrls: JSON.stringify(state.moduleUrls),
     builtinLibs: JSON.stringify(state.builtinLibs),
     customLibs: JSON.stringify(state.customLibs),
+    sites: JSON.stringify(state.sites),
   };
 }
 
@@ -157,6 +159,18 @@ export default function App() {
   settingsRef.current = toSettingsPayload(settings);
   // 编辑器历史记录按当前 .live 文件标识存入本机应用数据目录
   const historyStore = useMemo(() => createNativeHistoryStore(() => docKeyRef.current), []);
+  // 签名头由 live-studio 生成并注入到站点请求
+  const sitesRef = useRef(settings.sites);
+  sitesRef.current = settings.sites;
+  useEffect(() => installSiteFetchInterceptor(() => sitesRef.current), []);
+  const editorSites = useMemo(
+    () => settings.sites.map(({ host, name, capabilities }) => ({
+      host,
+      name,
+      capabilities: capabilities ? ({ ...capabilities } as Record<string, unknown>) : undefined,
+    })),
+    [settings.sites],
+  );
 
   const [view, setView] = useState<'workspace' | 'settings'>('workspace');
   const [mode, setMode] = useState<Mode>(defaultMode);
@@ -633,6 +647,8 @@ export default function App() {
                 defaultValue={trustedDocValue}
                 defaultMod="mix"
                 history={historyStore}
+                sites={editorSites.length ? editorSites : undefined}
+                siteActionsOpen={false}
                 onChange={markDirty}
                 renderModal={renderKneModal}
                 className={`editor-host${workspaceMode === 'edit' ? '' : ' is-hidden'}`}

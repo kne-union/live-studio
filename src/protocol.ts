@@ -11,6 +11,7 @@ export type SettingsPayload = {
   moduleUrls: string;
   builtinLibs: string;
   customLibs: string;
+  sites: string;
 };
 
 export type HistoryScope = { siteHost?: string; fileId?: string };
@@ -110,7 +111,8 @@ export function isHostMessage(value: unknown): value is HostMessage {
       && isJsonText(msg.remotes)
       && isJsonText(msg.moduleUrls)
       && isJsonText(msg.builtinLibs)
-      && isJsonText(msg.customLibs);
+      && isJsonText(msg.customLibs)
+      && isJsonText(msg.sites);
   }
   return false;
 }
