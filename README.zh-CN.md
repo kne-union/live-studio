@@ -153,7 +153,7 @@ HTML 与 PDF 始终按当前窗口布局下内容的实际宽高输出；只有 
 
 Live Studio 启动时会在 `127.0.0.1` 上启动一个本地 MCP 服务（Streamable HTTP，单端点 `POST /mcp`），默认从 `4319` 端口开始寻找空闲端口（最多尝试 20 个）。服务使用持久化在应用数据目录 `mcp.json` 中的 Bearer Token 鉴权，仅接受本机来源请求，浏览器页面（非本机 Origin）一律拒绝。本地 AI Agent 客户端可通过它生成、编辑、校验并打开 `.live` 组件包。
 
-**默认常驻与开机自启动**：MCP 服务默认开启，并由独立后台进程（`node live-studio-mcp.mjs --http`）提供，因此关闭 Live Studio 窗口或完全退出应用后仍可使用（WorkBuddy / Cursor 等 HTTP 客户端无需保持应用打开）。应用启动/打开开关时会自动注册开机自启动：macOS 写入 `~/Library/LaunchAgents/io.live.studio.mcp.plist`（登录时由 launchd 拉起），Windows 写入启动文件夹 `live-studio-mcp.vbs`（静默无窗口），Linux 写入 `~/.config/autostart/io.live.studio.mcp.desktop`。未检测到 Node.js 时回退到应用内服务（仅应用运行时可用）。活动文档由应用写入数据目录 `active-document.json` 快照（带应用 pid），独立服务据此响应 `live_get_active_document`；应用退出后自动视为无打开文档。
+**默认常驻与开机自启动**：MCP 服务默认开启，并由独立后台进程（`node live-studio-mcp.mjs --http`）提供，因此关闭 Live Studio 窗口或完全退出应用后仍可使用（WorkBuddy / Cursor 等 HTTP 客户端无需保持应用打开）。在 macOS 上该后台进程由 launchd（LaunchAgent）托管，而不是作为 Live Studio 的子进程运行，退出应用后 Dock 栏不会残留应用图标。应用启动/打开开关时会自动注册开机自启动：macOS 写入 `~/Library/LaunchAgents/io.live.studio.mcp.plist`（登录时由 launchd 拉起），Windows 写入启动文件夹 `live-studio-mcp.vbs`（静默无窗口），Linux 写入 `~/.config/autostart/io.live.studio.mcp.desktop`。未检测到 Node.js 时回退到应用内服务（仅应用运行时可用）。活动文档由应用写入数据目录 `active-document.json` 快照（带应用 pid），独立服务据此响应 `live_get_active_document`；应用退出后自动视为无打开文档。
 
 「设置 → MCP」提供「启用本地 MCP 服务」开关：关闭后立即停止后台服务、移除开机自启动项，并把 `enabled: false` 持久化到 `mcp.json`，下次启动保持关闭；重新打开即恢复服务、重新注册开机自启动并复用原 Token。
 
