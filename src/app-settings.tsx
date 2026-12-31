@@ -157,10 +157,30 @@ export const THEME_PRESETS = [
   { label: '绯红', value: '#f5222d' },
 ];
 
+/** 根据系统当前语言推断默认界面语言：仅支持中文与英文，其余或获取失败时默认英语 */
+export function detectSystemLocale(): Locale {
+  try {
+    if (typeof navigator === 'undefined') return 'en-US';
+    const candidates = [
+      ...(Array.isArray(navigator.languages) ? navigator.languages : []),
+      navigator.language,
+    ];
+    for (const raw of candidates) {
+      if (typeof raw !== 'string' || !raw.trim()) continue;
+      const lang = raw.trim().toLowerCase().replace('_', '-');
+      if (lang === 'zh' || lang.startsWith('zh-')) return 'zh-CN';
+      if (lang === 'en' || lang.startsWith('en-')) return 'en-US';
+    }
+  } catch {
+    // 忽略环境读取失败
+  }
+  return 'en-US';
+}
+
 export const DEFAULT_SETTINGS: SettingsState = {
   settingsVersion: 1,
   defaultMode: 'sandbox',
-  locale: 'zh-CN',
+  locale: detectSystemLocale(),
   themeColor: '#1677ff',
   remotes: {},
   moduleUrls: {},
@@ -389,6 +409,11 @@ function GlobalBridge({
 
   useEffect(() => {
     setGlobalValue('locale', locale);
+    try {
+      document.documentElement.lang = locale;
+    } catch {
+      // 忽略文档不可用
+    }
   }, [locale, setGlobalValue]);
 
   useEffect(() => {
