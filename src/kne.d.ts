@@ -46,6 +46,7 @@ declare module '@kne/runtime-compiler/jsx' {
 declare module '@kne/live-package' {
   import type { ReactNode } from 'react';
   export function createEmptyPackage(): { manifest: Record<string, unknown>; files: Record<string, string> };
+  export function stringifyManifest(manifest: Record<string, unknown>): string;
   export function encodeLiveStorage(pkg: { manifest: Record<string, unknown>; files: Record<string, string> }): Promise<string>;
   export function preset(config?: Record<string, unknown>): Record<string, any>;
   export function getPreset(): Record<string, any>;

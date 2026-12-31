@@ -14,7 +14,8 @@ import {
 import LiveComponentEditor from '@kne/live-component-editor';
 import { renderKneModal } from './kne-render-modal';
 import LiveComponentView from '@kne/live-component-view';
-import { createEmptyPackage, encodeLiveStorage } from '@kne/live-package';
+import { encodeLiveStorage } from '@kne/live-package';
+import { createStarterPackage } from './starter-package';
 import { useAppSettings, type Mode, type SettingsState } from './app-settings';
 import SettingsPage, { type SettingsPageHandle } from './settings-page';
 import { CHANNEL, isSandboxMessage, type HostMessage, type SettingsPayload } from './protocol';
@@ -140,7 +141,7 @@ function ToolButton({ label, icon, disabled, active, primary, onClick }: ToolBut
 }
 
 export default function App() {
-  const { settings, locale, themeColor, defaultMode } = useAppSettings();
+  const { settings, locale, themeColor, defaultMode, setDefaultMode } = useAppSettings();
   const text = TEXT[locale];
   const trustedEditorRef = useRef<{ getValue: () => string } | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -173,6 +174,8 @@ export default function App() {
   );
 
   const [view, setView] = useState<'workspace' | 'settings'>('workspace');
+  const viewRef = useRef<'workspace' | 'settings'>('workspace');
+  viewRef.current = view;
   const [mode, setMode] = useState<Mode>(defaultMode);
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>('view');
   const [trustedDocValue, setTrustedDocValue] = useState<string | undefined>(undefined);
@@ -190,8 +193,28 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const statusTimerRef = useRef<number | null>(null);
+  const activeSyncTimerRef = useRef<number | null>(null);
 
   const api = () => (typeof window.tiny === 'undefined' ? null : window.tiny.api ?? null);
+
+  /** 把当前文档同步给后端，供本地 MCP 的 live_get_active_document 读取 */
+  const syncActiveDocument = useCallback((content?: string) => {
+    const tinyApi = api();
+    if (!tinyApi) return;
+    const value = content ?? docContentRef.current;
+    if (!value) return;
+    const { name, path } = docMetaRef.current;
+    void tinyApi.call('setActiveDocument', { name, path, content: value }).catch(() => {});
+  }, []);
+
+  /** 编辑过程中防抖同步，避免每次按键都跨桥传输整包内容 */
+  const scheduleActiveSync = useCallback((content: string) => {
+    if (activeSyncTimerRef.current !== null) window.clearTimeout(activeSyncTimerRef.current);
+    activeSyncTimerRef.current = window.setTimeout(() => {
+      activeSyncTimerRef.current = null;
+      syncActiveDocument(content);
+    }, 400);
+  }, [syncActiveDocument]);
 
   /** 操作反馈只短暂显示，避免「已保存」等提示永久停留造成状态误导 */
   const flashStatus = useCallback((message: string, duration = 2400) => {
@@ -216,10 +239,12 @@ export default function App() {
     const next = content !== savedContentRef.current;
     setDirty(next);
     if (next) setStatusSticky(false);
-  }, []);
+    scheduleActiveSync(content);
+  }, [scheduleActiveSync]);
 
   useEffect(() => () => {
     if (statusTimerRef.current !== null) window.clearTimeout(statusTimerRef.current);
+    if (activeSyncTimerRef.current !== null) window.clearTimeout(activeSyncTimerRef.current);
   }, []);
 
   const post = useCallback((msg: HostMessage) => {
@@ -273,7 +298,8 @@ export default function App() {
       setEditorOpened(true);
     }
     syncSandbox(next === 'edit', content);
-  }, [flashStatus, syncSandbox, text.opened]);
+    syncActiveDocument(content);
+  }, [flashStatus, syncActiveDocument, syncSandbox, text.opened]);
 
   const openFromResult = useCallback((result: OpenedFile) => {
     deliver(PREFIX + result.base64, result.path, result.name, true);
@@ -282,7 +308,7 @@ export default function App() {
   const handleNew = useCallback(async () => {
     setBusy(true);
     try {
-      const content = await encodeLiveStorage(createEmptyPackage());
+      const content = await encodeLiveStorage(createStarterPackage());
       deliver(content, null, '未命名.live', false);
     } catch (err) {
       showError(`${text.newFailed}：${String(err)}`);
@@ -324,6 +350,8 @@ export default function App() {
     if (modeRef.current === 'trusted') {
       return trustedEditorRef.current?.getValue() ?? docContentRef.current;
     }
+    // 沙箱未就绪（尚未加载完成或当前在设置页被卸载）时没有可响应的 iframe，直接回退到已保存内容
+    if (!sandboxReadyRef.current) return docContentRef.current;
     return requestValue();
   }, [requestValue]);
 
@@ -363,19 +391,21 @@ export default function App() {
     setFileName(saved.name);
     docMetaRef.current = { name: saved.name, path: saved.path };
     docKeyRef.current = saved.path || `draft:${saved.name}`;
+    syncActiveDocument(content);
     syncPreviewContent(content);
     post({ channel: CHANNEL, type: 'saved', content });
     flashStatus(`${text.saved} ${saved.name}`);
     return true;
-  }, [filePath, fileName, flashStatus, post, showError, syncPreviewContent, text.apiUnavailable, text.cancelledSave, text.notPackage, text.saved]);
+  }, [filePath, fileName, flashStatus, post, showError, syncActiveDocument, syncPreviewContent, text.apiUnavailable, text.cancelledSave, text.notPackage, text.saved]);
 
   const performExitEdit = useCallback((content: string) => {
     docContentRef.current = content;
+    syncActiveDocument(content);
     syncPreviewContent(content);
     workspaceModeRef.current = 'view';
     setWorkspaceMode('view');
     syncSandbox(false);
-  }, [syncPreviewContent, syncSandbox]);
+  }, [syncActiveDocument, syncPreviewContent, syncSandbox]);
 
   const handleSave = useCallback(async (saveAs: boolean) => {
     if (busyRef.current) return;
@@ -446,14 +476,20 @@ export default function App() {
     busyRef.current = true;
     setBusy(true);
     try {
-      const content = await readCurrentContent();
-      docContentRef.current = content;
-      syncPreviewContent(content);
+      // 设置页展示时编辑器 / 沙箱 iframe 已卸载，直接切换模式，避免等待无响应的内容读取
+      const inSettingsView = viewRef.current === 'settings';
+      const content = inSettingsView ? docContentRef.current : await readCurrentContent();
+      if (!inSettingsView) {
+        docContentRef.current = content;
+        syncPreviewContent(content);
+      }
       if (next === 'sandbox') await ensureSandboxUrl();
       sandboxReadyRef.current = false;
       setSandboxReady(false);
       modeRef.current = next;
       setMode(next);
+      // 顶栏切换同时更新「默认运行模式」，避免设置页显示与当前模式不一致
+      setDefaultMode(next);
       if (next === 'trusted') {
         if (workspaceModeRef.current === 'edit') {
           setTrustedDocValue(content);
@@ -469,10 +505,11 @@ export default function App() {
       busyRef.current = false;
       setBusy(false);
     }
-  }, [ensureSandboxUrl, flashStatus, readCurrentContent, showError, syncPreviewContent, text.switchFailed, text.switchedSandbox, text.switchedTrusted]);
+  }, [ensureSandboxUrl, flashStatus, readCurrentContent, setDefaultMode, showError, syncPreviewContent, text.switchFailed, text.switchedSandbox, text.switchedTrusted]);
 
-  // 设置页修改默认模式时立即按新模式进入
+  // 设置页修改默认模式时立即按新模式进入；与当前模式一致时跳过（避免顶栏切换后被重复覆盖）
   useEffect(() => {
+    if (defaultMode === modeRef.current) return;
     modeRef.current = defaultMode;
     setMode(defaultMode);
     if (defaultMode === 'sandbox') {

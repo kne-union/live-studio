@@ -7,6 +7,7 @@ import {
   CheckCircleFilled,
   CloudServerOutlined,
   CloseCircleFilled,
+  CopyOutlined,
   DeleteOutlined,
   EditOutlined,
   GlobalOutlined,
@@ -35,6 +36,7 @@ import {
 import { normalizeHost, testSiteConnection, type SiteCapabilities, type SiteTestResult, type StudioSite } from './site-auth';
 import type { Rule } from 'antd/es/form';
 import type { TextAreaRef } from 'antd/es/input/TextArea';
+import { McpIcon } from './mcp-icon';
 import './settings-page.css';
 
 const { Text, Paragraph } = Typography;
@@ -51,7 +53,7 @@ const TEXT = {
     remotes: '远程组件',
     libs: '工具库',
     defaultMode: '默认运行模式',
-    defaultModeHint: '启动时进入的环境；顶栏仍可临时切换',
+    defaultModeHint: '启动时进入的环境；顶栏切换模式会同步更新此项',
     trusted: '可信模式',
     sandbox: '安全模式',
     language: '界面语言',
@@ -136,6 +138,28 @@ const TEXT = {
     hostInvalid: '请输入有效的 http(s) 地址',
     siteDuplicate: '该站点地址已存在',
     deleteSiteConfirm: '删除该站点配置？',
+    mcp: 'MCP',
+    mcpDesc: '本地 AI Agent 客户端可通过 MCP 协议调用 Live Studio 生成、编辑与校验 .live 组件包。',
+    mcpRunning: '服务运行中',
+    mcpStopped: '服务未启动',
+    mcpEnable: '启用本地 MCP 服务',
+    mcpEnableHint: '关闭后本地端点停止监听，设置会保存，下次启动保持关闭',
+    mcpDisabledHint: '本地 MCP 服务已关闭，打开上方开关即可重新启动。',
+    mcpToggleFailed: '切换 MCP 服务失败',
+    mcpEndpoint: '端点地址（HTTP）',
+    mcpToken: '访问令牌（Bearer Token）',
+    mcpCopy: '复制',
+    mcpCopied: '已复制',
+    mcpCopyFailed: '复制失败，请手动选择文本复制',
+    mcpConfigHint: '在 AI Agent 客户端中配置以下 MCP 服务器：',
+    mcpHowTo: '添加方法',
+    mcpWorkbuddy: 'WorkBuddy',
+    mcpCursor: 'Cursor / 支持 HTTP 的客户端',
+    mcpClaudeCode: 'Claude Code 命令',
+    mcpStdio: '仅支持 stdio 的客户端（如 Claude Desktop）',
+    mcpBridgeHint: '桥接脚本已自动写入应用数据目录，无需手动准备；使用前请确保本机已安装 Node.js。',
+    mcpUnavailable: '无法获取 MCP 服务信息',
+    mcpTools: '可用工具：live_get_guide、live_list_packages、live_read_package、live_create_package、live_update_package、live_validate_package、live_open_in_studio、live_get_active_document',
   },
   'en-US': {
     title: 'Settings',
@@ -148,7 +172,7 @@ const TEXT = {
     remotes: 'Remote components',
     libs: 'Libraries',
     defaultMode: 'Default runtime mode',
-    defaultModeHint: 'Environment used on launch; the toolbar can still switch temporarily',
+    defaultModeHint: 'Environment used on launch; switching mode in the toolbar updates this setting',
     trusted: 'Trusted',
     sandbox: 'Safe mode',
     language: 'Language',
@@ -233,6 +257,28 @@ const TEXT = {
     hostInvalid: 'Enter a valid http(s) URL',
     siteDuplicate: 'Site URL already exists',
     deleteSiteConfirm: 'Delete this site configuration?',
+    mcp: 'MCP',
+    mcpDesc: 'Local AI agent clients can call Live Studio over MCP to generate, edit and validate .live component packages.',
+    mcpRunning: 'Server running',
+    mcpStopped: 'Server not running',
+    mcpEnable: 'Enable local MCP server',
+    mcpEnableHint: 'Turning it off stops the local endpoint; the setting is saved and kept off on next launch',
+    mcpDisabledHint: 'Local MCP server is off. Turn on the switch above to start it again.',
+    mcpToggleFailed: 'Failed to toggle MCP server',
+    mcpEndpoint: 'Endpoint (HTTP)',
+    mcpToken: 'Access token (Bearer)',
+    mcpCopy: 'Copy',
+    mcpCopied: 'Copied',
+    mcpCopyFailed: 'Copy failed; select the text manually',
+    mcpConfigHint: 'Configure this MCP server in your AI agent client:',
+    mcpHowTo: 'How to add',
+    mcpWorkbuddy: 'WorkBuddy',
+    mcpCursor: 'Cursor / HTTP-capable clients',
+    mcpClaudeCode: 'Claude Code command',
+    mcpStdio: 'stdio-only clients (e.g. Claude Desktop)',
+    mcpBridgeHint: 'The bridge script is written to the app data directory automatically; Node.js must be installed locally.',
+    mcpUnavailable: 'Unable to read MCP server info',
+    mcpTools: 'Tools: live_get_guide, live_list_packages, live_read_package, live_create_package, live_update_package, live_validate_package, live_open_in_studio, live_get_active_document',
   },
 } as const;
 
@@ -241,8 +287,9 @@ export interface SettingsPageHandle {
   reset: () => void;
 }
 
-type SettingsTab = 'general' | 'remotes' | 'libs' | 'sites';
+type SettingsTab = 'general' | 'remotes' | 'libs' | 'sites' | 'mcp';
 type SiteForm = { name: string; host: string; appId?: string; secretKey?: string };
+type McpInfo = { running: boolean; enabled: boolean; url: string; token: string; port: number | null; bridgePath?: string; error?: string };
 type RemoteForm = { name: string; url?: string; tpl?: string; defaultVersion?: string; configUrl?: string };
 type LibForm = {
   source: 'npm' | 'url';
@@ -394,10 +441,60 @@ const SettingsPage = forwardRef<SettingsPageHandle>(function SettingsPage(_props
   const [siteForm] = Form.useForm<SiteForm>();
   const [siteTesting, setSiteTesting] = useState(false);
   const [siteTestResult, setSiteTestResult] = useState<SiteTestResult | null>(null);
+  const [mcpInfo, setMcpInfo] = useState<McpInfo | null>(null);
+  const [mcpCopied, setMcpCopied] = useState('');
+  const [mcpBusy, setMcpBusy] = useState(false);
+  const mcpCopyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     void applyPreset(settings).then(setLibStatus);
   }, [settings.remotes, settings.builtinLibs, settings.customLibs]);
+
+  const mcpAvailable = typeof window !== 'undefined' && !!window.tiny?.api?.call;
+
+  useEffect(() => {
+    if (tab !== 'mcp' || !mcpAvailable) return;
+    let cancelled = false;
+    window.tiny!.api!.call('getMcpInfo')
+      .then((info: McpInfo) => {
+        if (!cancelled) setMcpInfo(info);
+      })
+      .catch(() => {
+        if (!cancelled) setMcpInfo(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tab, mcpAvailable]);
+
+  useEffect(() => () => {
+    if (mcpCopyTimerRef.current !== null) window.clearTimeout(mcpCopyTimerRef.current);
+  }, []);
+
+  const toggleMcp = async (enabled: boolean) => {
+    if (!window.tiny?.api?.call) return;
+    setMcpBusy(true);
+    try {
+      const info = (await window.tiny.api.call('setMcpEnabled', { enabled })) as McpInfo;
+      setMcpInfo(info);
+    } catch {
+      setNotice(t.mcpToggleFailed);
+    } finally {
+      setMcpBusy(false);
+    }
+  };
+
+  const copyMcpText = async (label: string, text: string) => {
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('unsupported');
+      await navigator.clipboard.writeText(text);
+      setMcpCopied(label);
+      if (mcpCopyTimerRef.current !== null) window.clearTimeout(mcpCopyTimerRef.current);
+      mcpCopyTimerRef.current = window.setTimeout(() => setMcpCopied(''), 1800);
+    } catch {
+      setNotice(t.mcpCopyFailed);
+    }
+  };
 
   const save = () => setNotice(t.saved);
   const reset = () => {
@@ -664,6 +761,67 @@ const SettingsPage = forwardRef<SettingsPageHandle>(function SettingsPage(_props
     return <Alert type="error" showIcon message={message} />;
   };
 
+  const mcpUrl = mcpInfo?.url || '';
+  const mcpToken = mcpInfo?.token || '';
+  const workbuddyConfig = JSON.stringify(
+    {
+      mcpServers: {
+        'live-studio': {
+          type: 'streamableHttp',
+          url: mcpUrl,
+          headers: { Authorization: `Bearer ${mcpToken}` }
+        }
+      }
+    },
+    null,
+    2
+  );
+  const cursorConfig = JSON.stringify(
+    {
+      mcpServers: {
+        'live-studio': {
+          url: mcpUrl,
+          headers: { Authorization: `Bearer ${mcpToken}` }
+        }
+      }
+    },
+    null,
+    2
+  );
+  const claudeCodeCommand = `claude mcp add --transport http live-studio ${mcpUrl} --header "Authorization: Bearer ${mcpToken}"`;
+  const desktopConfig = JSON.stringify(
+    {
+      mcpServers: {
+        'live-studio': {
+          command: 'node',
+          args: [mcpInfo?.bridgePath || '/path/to/live-studio/resources/live-studio-mcp.mjs'],
+          env: { LIVE_STUDIO_MCP_URL: mcpUrl, LIVE_STUDIO_MCP_TOKEN: mcpToken }
+        }
+      }
+    },
+    null,
+    2
+  );
+  const mcpSteps = locale === 'en-US'
+    ? [
+        <>Keep Live Studio running — the local MCP server starts with the app (controlled by the switch above) and stops when it closes.</>,
+        <>WorkBuddy: edit <Text code>~/.workbuddy/mcp.json</Text> (or <Text code>.workbuddy/mcp.json</Text> in a project; Windows: <Text code>{'C:\\Users\\<name>\\.workbuddy\\mcp.json'}</Text>), merge the “WorkBuddy” config below into <Text code>mcpServers</Text> and save; or paste it under Plugins → MCP servers (Connectors → Custom MCP) and click “Trust” to enable.</>,
+        <>Cursor: edit <Text code>~/.cursor/mcp.json</Text> (or <Text code>.cursor/mcp.json</Text> inside a project), paste the “Cursor / HTTP-capable clients” config below and save; then confirm <Text code>live-studio</Text> is enabled in Cursor Settings → MCP.</>,
+        <>Claude Code: run the “Claude Code command” below in a terminal; <Text code>claude mcp list</Text> verifies the connection.</>,
+        <>Claude Desktop: edit <Text code>~/Library/Application Support/Claude/claude_desktop_config.json</Text> (macOS) or <Text code>%APPDATA%\Claude\claude_desktop_config.json</Text> (Windows), paste the “stdio-only clients” config below and restart Claude Desktop.</>,
+        <>Other clients: add <Text code>{mcpUrl}</Text> as a Streamable HTTP MCP server with header <Text code>Authorization: Bearer &lt;token&gt;</Text>.</>,
+        <>Once connected, ask the agent to call <Text code>live_get_guide</Text> to get the .live authoring guide and start generating components.</>,
+      ]
+    : [
+        <>保持 Live Studio 打开：本地 MCP 服务随应用启动（可用上方开关启用/关闭），关闭应用后自动停止。</>,
+        <>WorkBuddy：编辑 <Text code>~/.workbuddy/mcp.json</Text>（或项目内 <Text code>.workbuddy/mcp.json</Text>，Windows 为 <Text code>{'C:\\Users\\<用户名>\\.workbuddy\\mcp.json'}</Text>），把下方「WorkBuddy」配置合并进 <Text code>mcpServers</Text> 并保存；也可以在侧边栏 插件 → MCP 服务器（连接器 → 自定义 MCP）中粘贴配置，保存后点击「信任」启用。</>,
+        <>Cursor：编辑 <Text code>~/.cursor/mcp.json</Text>（或项目内 <Text code>.cursor/mcp.json</Text>），粘贴下方「Cursor / 支持 HTTP 的客户端」配置并保存，再到 Cursor 设置 → MCP 中确认 <Text code>live-studio</Text> 已启用。</>,
+        <>Claude Code：在终端运行下方「Claude Code 命令」，可用 <Text code>claude mcp list</Text> 确认已连接。</>,
+        <>Claude Desktop：编辑 <Text code>~/Library/Application Support/Claude/claude_desktop_config.json</Text>（macOS）或 <Text code>%APPDATA%\Claude\claude_desktop_config.json</Text>（Windows），粘贴下方「仅支持 stdio 的客户端」配置并重启 Claude Desktop。</>,
+        <>其他客户端：添加 Streamable HTTP MCP 服务器 <Text code>{mcpUrl}</Text>，请求头填 <Text code>Authorization: Bearer &lt;token&gt;</Text>。</>,
+        <>连接成功后，让 AI 调用 <Text code>live_get_guide</Text> 获取 .live 包编写指南即可开始生成组件。</>,
+      ];
+
   return (
     <div className="settings-page">
       <aside className="settings-sidebar" data-tiny-nodrag>
@@ -684,6 +842,10 @@ const SettingsPage = forwardRef<SettingsPageHandle>(function SettingsPage(_props
           <button type="button" className={tab === 'sites' ? 'active' : ''} onClick={() => setTab('sites')}>
             <CloudServerOutlined style={{ color: '#af52de' }} />
             <span>{t.sites}</span>
+          </button>
+          <button type="button" className={tab === 'mcp' ? 'active' : ''} onClick={() => setTab('mcp')}>
+            <McpIcon style={{ color: '#ff453a' }} />
+            <span>{t.mcp}</span>
           </button>
         </nav>
       </aside>
@@ -909,6 +1071,118 @@ const SettingsPage = forwardRef<SettingsPageHandle>(function SettingsPage(_props
               ))}
               <div className="setting-row is-footer">
                 <Button type="dashed" icon={<PlusOutlined />} onClick={() => openSiteModal()}>{t.addSite}</Button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {tab === 'mcp' && (
+          <div className="settings-section">
+            <div className="settings-group">
+              <div className="settings-group-title">{t.mcp}</div>
+              <div className="setting-row">
+                <div className="setting-meta">
+                  <Text strong>{t.mcp}</Text>
+                  <Paragraph type="secondary" className="setting-hint">{t.mcpDesc}</Paragraph>
+                </div>
+                <Tag color={mcpInfo?.running ? 'green' : 'default'}>
+                  {mcpInfo?.running ? t.mcpRunning : t.mcpStopped}
+                </Tag>
+              </div>
+              <div className="setting-row">
+                <div className="setting-meta">
+                  <Text strong>{t.mcpEnable}</Text>
+                  <Paragraph type="secondary" className="setting-hint">{t.mcpEnableHint}</Paragraph>
+                </div>
+                <Switch
+                  checked={mcpInfo?.enabled ?? false}
+                  loading={mcpBusy}
+                  disabled={!mcpAvailable || !mcpInfo}
+                  onChange={checked => void toggleMcp(checked)}
+                />
+              </div>
+              {mcpInfo?.running ? (
+                <>
+                  <div className="setting-row">
+                    <div className="setting-meta">
+                      <Text strong>{t.mcpEndpoint}</Text>
+                      <Text code className="setting-hint">{mcpInfo.url}</Text>
+                    </div>
+                    <Button size="small" icon={<CopyOutlined />} onClick={() => void copyMcpText('endpoint', mcpInfo.url)}>
+                      {mcpCopied === 'endpoint' ? t.mcpCopied : t.mcpCopy}
+                    </Button>
+                  </div>
+                  <div className="setting-row">
+                    <div className="setting-meta">
+                      <Text strong>{t.mcpToken}</Text>
+                      <Text code className="setting-hint">{mcpInfo.token}</Text>
+                    </div>
+                    <Button size="small" icon={<CopyOutlined />} onClick={() => void copyMcpText('token', mcpInfo.token)}>
+                      {mcpCopied === 'token' ? t.mcpCopied : t.mcpCopy}
+                    </Button>
+                  </div>
+                  <div className="setting-mcp-config">
+                    <div className="setting-mcp-config-head">
+                      <Text strong>{t.mcpHowTo}</Text>
+                    </div>
+                    <ol className="setting-mcp-steps">
+                      {mcpSteps.map((step, index) => (
+                        <li key={index}>{step}</li>
+                      ))}
+                    </ol>
+                  </div>
+                  <div className="setting-mcp-config">
+                    <div className="setting-mcp-config-head">
+                      <Text strong>{t.mcpConfigHint}</Text>
+                    </div>
+                  </div>
+                  <div className="setting-mcp-config">
+                    <div className="setting-mcp-config-head">
+                      <Text type="secondary" className="setting-hint">{t.mcpWorkbuddy}</Text>
+                      <Button size="small" icon={<CopyOutlined />} onClick={() => void copyMcpText('workbuddy', workbuddyConfig)}>
+                        {mcpCopied === 'workbuddy' ? t.mcpCopied : t.mcpCopy}
+                      </Button>
+                    </div>
+                    <pre className="setting-json setting-mcp-pre">{workbuddyConfig}</pre>
+                  </div>
+                  <div className="setting-mcp-config">
+                    <div className="setting-mcp-config-head">
+                      <Text type="secondary" className="setting-hint">{t.mcpCursor}</Text>
+                      <Button size="small" icon={<CopyOutlined />} onClick={() => void copyMcpText('cursor', cursorConfig)}>
+                        {mcpCopied === 'cursor' ? t.mcpCopied : t.mcpCopy}
+                      </Button>
+                    </div>
+                    <pre className="setting-json setting-mcp-pre">{cursorConfig}</pre>
+                  </div>
+                  <div className="setting-mcp-config">
+                    <div className="setting-mcp-config-head">
+                      <Text type="secondary" className="setting-hint">{t.mcpClaudeCode}</Text>
+                      <Button size="small" icon={<CopyOutlined />} onClick={() => void copyMcpText('claude-code', claudeCodeCommand)}>
+                        {mcpCopied === 'claude-code' ? t.mcpCopied : t.mcpCopy}
+                      </Button>
+                    </div>
+                    <pre className="setting-json setting-mcp-pre">{claudeCodeCommand}</pre>
+                  </div>
+                  <div className="setting-mcp-config">
+                    <div className="setting-mcp-config-head">
+                      <Text type="secondary" className="setting-hint">{t.mcpStdio}</Text>
+                      <Button size="small" icon={<CopyOutlined />} onClick={() => void copyMcpText('desktop', desktopConfig)}>
+                        {mcpCopied === 'desktop' ? t.mcpCopied : t.mcpCopy}
+                      </Button>
+                    </div>
+                    <pre className="setting-json setting-mcp-pre">{desktopConfig}</pre>
+                    <Text type="secondary" className="setting-hint">{t.mcpBridgeHint}</Text>
+                  </div>
+                </>
+              ) : (
+                <div className="setting-empty">
+                  <Text type="secondary">
+                    {mcpInfo && !mcpInfo.enabled ? t.mcpDisabledHint : (mcpInfo?.error || t.mcpUnavailable)}
+                  </Text>
+                </div>
+              )}
+              <div className="setting-row is-footer">
+                <Text type="secondary" className="setting-hint">{t.mcpTools}</Text>
               </div>
             </div>
           </div>
