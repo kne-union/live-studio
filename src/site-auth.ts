@@ -200,24 +200,29 @@ function createSignedEventSource(url: string, site: StudioSite, nativeFetch: typ
       }
       const decoder = new TextDecoder();
       let buffer = '';
+      const emitFrame = (frame: string) => {
+        const data = frame
+          .split('\n')
+          .filter(line => line.startsWith('data:'))
+          .map(line => line.slice(5).replace(/^ /, ''))
+          .join('\n');
+        if (data) emit('message', { data });
+      };
       while (!closed) {
         const { done, value } = await reader.read();
-        if (done) break;
+        if (done) {
+          // 刷新末尾不足一帧的残留数据（通常包含 done 事件），避免丢失
+          emitFrame(buffer);
+          break;
+        }
         buffer += decoder.decode(value, { stream: true }).replace(/\r/g, '');
         const frames = buffer.split('\n\n');
         buffer = frames.pop() || '';
-        frames.forEach(frame => {
-          const data = frame
-            .split('\n')
-            .filter(line => line.startsWith('data:'))
-            .map(line => line.slice(5).replace(/^ /, ''))
-            .join('\n');
-          if (data) emit('message', { data });
-        });
+        frames.forEach(emitFrame);
       }
       if (!closed) {
+        // 正常结束不触发 error：EventSource 客户端会把 CLOSED+error 当作连接失败
         readyState = CLOSED;
-        emit('error', { message: 'SSE stream ended' });
       }
     } catch (error) {
       if (closed) return;
@@ -252,8 +257,9 @@ export function installSiteFetchInterceptor(getSites: () => StudioSite[]): () =>
       }
       return originalFetch(input, { ...(init || {}), headers });
     } catch (error) {
+      // 签名失败必须 fail-closed：回退发送未签名请求会绕过 entryRequireSignature
       console.error('[live-studio] sign site request failed', error);
-      return originalFetch(input, init);
+      throw error;
     }
   };
   window.fetch = wrappedFetch;
