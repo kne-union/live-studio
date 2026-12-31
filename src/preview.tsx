@@ -5,7 +5,7 @@ import { renderKneModal } from './kne-render-modal';
 import LiveComponentView from '@kne/live-component-view';
 import './kne-styles';
 import './preview.css';
-import { AppSettingsProvider, type SettingsState } from './app-settings';
+import { AppSettingsProvider, detectSystemLocale, type SettingsState } from './app-settings';
 import { CHANNEL, isHostMessage, type SandboxMessage } from './protocol';
 import { installSiteFetchInterceptor } from './site-auth';
 import { createProxyHistoryStore } from './history-store';
@@ -48,8 +48,8 @@ function SandboxApp() {
   const docKeyRef = useRef('draft:未命名.live');
   const editingRef = useRef(false);
   const baselineRef = useRef('');
-  const localeRef = useRef<'zh-CN' | 'en-US'>('zh-CN');
-  localeRef.current = initial?.locale || 'zh-CN';
+  const localeRef = useRef<'zh-CN' | 'en-US'>(detectSystemLocale());
+  localeRef.current = initial?.locale || detectSystemLocale();
   const historyStore = useMemo(() => createProxyHistoryStore(() => docKeyRef.current, post), []);
 
   useEffect(() => {

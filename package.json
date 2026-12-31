@@ -1,7 +1,7 @@
 {
   "name": "live-studio",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.3.1",
   "type": "module",
   "scripts": {
     "postinstall": "node scripts/patch-live-package.mjs",
