@@ -42,7 +42,13 @@
       "getMcpInfo",
       "setMcpEnabled",
       "setActiveDocument",
-      "getActiveDocument"
+      "getActiveDocument",
+      "saveExportFile",
+      "pickExportPath",
+      "exportPdf",
+      "win.open",
+      "win.close",
+      "win.printToPDF"
     ]
   },
   "backend": "backend/main.ts",

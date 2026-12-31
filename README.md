@@ -86,6 +86,16 @@ tinyjs build        # 打包当前平台应用
 - 顶栏「编辑」进入编辑模式，「完成」回到查看模式；「保存」覆盖当前文件，「另存为」导出新包
 - 编辑历史按当前文件路径保存在本机 `~/Library/Application Support/io.live.studio/history/`（每文件最多 50 条 / 8 MB），重新打开同一文件可恢复
 
+### 导出
+
+查看模式与编辑模式顶栏都提供「导出」菜单，可把当前组件渲染结果导出为：
+
+- **HTML**：自包含静态网页（样式全部内联），可直接打开、分享或嵌入其他页面
+- **PDF**：通过隐藏导出窗口调用原生 `printToPDF` 输出矢量 PDF（页面尺寸等于内容实际宽高，无空白；macOS 为单页，Windows / Linux 自动分页），导出过程主窗口无遮罩、无闪烁；隐藏窗口不可用时回退为 PNG 嵌入的单页 PDF
+- **PNG**：2 倍像素比高清图片，菜单中提供「PNG 尺寸」设置（与 PNG 导出项放在一起）
+
+HTML 与 PDF 始终按当前窗口布局下内容的实际宽高输出；只有 PNG 支持自定义尺寸：宽度 / 高度留空则该项自动（宽度按内容实际宽度，高度按该宽度下内容实际高度），范围 1–10000px，菜单中同时显示内容的实际尺寸。导出基于当前渲染结果的 DOM 快照（所见即所得），不依赖网络。安全模式由隔离页生成快照、经白名单消息回传宿主保存；可信模式直接在宿主生成。编辑模式导出的是当前编辑内容对应的预览。
+
 ### 设置页
 
 | 分组 | 内容 |
@@ -99,7 +109,9 @@ tinyjs build        # 打包当前平台应用
 
 Live Studio 启动时会在 `127.0.0.1` 上启动一个本地 MCP 服务（Streamable HTTP，单端点 `POST /mcp`），默认从 `4319` 端口开始寻找空闲端口（最多尝试 20 个）。服务使用持久化在应用数据目录 `mcp.json` 中的 Bearer Token 鉴权，仅接受本机来源请求，浏览器页面（非本机 Origin）一律拒绝。本地 AI Agent 客户端可通过它生成、编辑、校验并打开 `.live` 组件包。
 
-「设置 → MCP」提供「启用本地 MCP 服务」开关：关闭后立即停止监听并持久化到 `mcp.json`（`enabled: false`），下次启动保持关闭；重新打开即恢复监听并复用原 Token。
+**默认常驻与开机自启动**：MCP 服务默认开启，并由独立后台进程（`node live-studio-mcp.mjs --http`）提供，因此关闭 Live Studio 窗口或完全退出应用后仍可使用（WorkBuddy / Cursor 等 HTTP 客户端无需保持应用打开）。应用启动/打开开关时会自动注册开机自启动：macOS 写入 `~/Library/LaunchAgents/io.live.studio.mcp.plist`（登录时由 launchd 拉起），Windows 写入启动文件夹 `live-studio-mcp.vbs`（静默无窗口），Linux 写入 `~/.config/autostart/io.live.studio.mcp.desktop`。未检测到 Node.js 时回退到应用内服务（仅应用运行时可用）。活动文档由应用写入数据目录 `active-document.json` 快照（带应用 pid），独立服务据此响应 `live_get_active_document`；应用退出后自动视为无打开文档。
+
+「设置 → MCP」提供「启用本地 MCP 服务」开关：关闭后立即停止后台服务、移除开机自启动项，并把 `enabled: false` 持久化到 `mcp.json`，下次启动保持关闭；重新打开即恢复服务、重新注册开机自启动并复用原 Token。
 
 在「设置 → MCP」中可查看当前端点与令牌，并一键复制以下配置：
 
@@ -128,16 +140,18 @@ Live Studio 启动时会在 `127.0.0.1` 上启动一个本地 MCP 服务（Strea
 }
 ```
 
-Claude Code 也可直接执行设置页给出的 `claude mcp add --transport http ...` 命令；仅支持 stdio 的客户端（如 Claude Desktop）使用 stdio 桥接脚本：随应用打包的源文件为 `resources/live-studio-mcp.mjs`，启动时后端会把它复制到应用数据目录（macOS：`~/Library/Application Support/io.live.studio/live-studio-mcp.mjs`，Windows：`%APPDATA%\io.live.studio\live-studio-mcp.mjs`），设置页生成配置时直接填入该数据目录路径，安装后的用户无需手动准备脚本（需本机已安装 Node.js）。桥接脚本把 stdin 的 JSON-RPC 行转发到本机 HTTP 端点。
+Claude Code 也可直接执行设置页给出的 `claude mcp add --transport http ...` 命令；仅支持 stdio 的客户端（如 Claude Desktop）使用 stdio 桥接脚本：随应用打包的源文件为 `resources/live-studio-mcp.mjs`（由 `backend/mcp/standalone.ts` 经 `npm run mcp:build` 打包生成，内嵌全部工具实现），启动时后端会把它复制到应用数据目录（macOS：`~/Library/Application Support/io.live.studio/live-studio-mcp.mjs`，Windows：`%APPDATA%\io.live.studio\live-studio-mcp.mjs`），设置页生成配置时直接填入该数据目录路径，安装后的用户无需手动准备脚本（需本机已安装 Node.js）。
+
+stdio 桥接脚本是自包含的：Live Studio 正在运行且应用内 MCP 端点可达时，它自动把 JSON-RPC 请求转发到应用内服务（可读取当前文档、在窗口打开文件）；**应用未打开或端点不可达时，直接在本地执行全部工具**（读写、创建、校验 `.live` 包；`live_get_active_document` 返回未打开，`live_open_in_studio` 会尝试用系统关联应用打开）。因此 stdio 配置无需保持 Live Studio 打开。脚本也支持 `node live-studio-mcp.mjs --http [port]` 独立启动 HTTP 端点，供 HTTP 客户端在应用未打开时使用。若在设置页关闭了 MCP 开关，脚本会返回已关闭的错误提示。
 
 设置页「MCP」栏目内提供「添加方法」步骤说明：
 
-1. 保持 Live Studio 打开（本地 MCP 服务随应用启动，可在设置页上方开关控制，关闭应用后停止）
+1. MCP 服务默认开启并注册开机自启动，关闭 Live Studio 窗口后仍可使用；HTTP 客户端配置无需保持应用打开
 2. **WorkBuddy**：编辑 `~/.workbuddy/mcp.json`（或项目内 `.workbuddy/mcp.json`，Windows 为 `C:\Users\<用户名>\.workbuddy\mcp.json`），把「WorkBuddy」配置合并进 `mcpServers` 并保存；也可在侧边栏 插件 → MCP 服务器（连接器 → 自定义 MCP）中粘贴配置，保存后点击「信任」启用
 3. **Cursor**：编辑 `~/.cursor/mcp.json`（或项目内 `.cursor/mcp.json`），粘贴 HTTP 配置并保存，再到 Cursor 设置 → MCP 中确认 `live-studio` 已启用
 4. **Claude Code**：在终端运行设置页给出的 `claude mcp add --transport http ...` 命令，用 `claude mcp list` 确认连接
 5. **Claude Desktop**：编辑 `~/Library/Application Support/Claude/claude_desktop_config.json`（macOS）或 `%APPDATA%\Claude\claude_desktop_config.json`（Windows），粘贴 stdio 配置并重启
-6. **其他客户端**：添加 Streamable HTTP MCP 服务器（端点 + 请求头 `Authorization: Bearer <token>`）
+6. **其他客户端**：添加 Streamable HTTP MCP 服务器（端点 + 请求头 `Authorization: Bearer <token>`）；应用未打开时可运行 `node live-studio-mcp.mjs --http` 独立启动 HTTP 端点
 7. 连接成功后让 AI 调用 `live_get_guide` 获取 `.live` 包编写指南即可开始生成组件
 
 可用工具：
@@ -158,10 +172,12 @@ Claude Code 也可直接执行设置页给出的 `claude mcp add --transport htt
 | 文件 | 职责 |
 | --- | --- |
 | `backend/main.ts` | 本地 `.live` 文件读写、文件对话框、冷/热启动文件关联、历史记录 5 个本机 API、沙箱只读静态服务、启动本地 MCP 与活动文档同步 API |
-| `backend/mcp/` | 本地 MCP 实现：JSON-RPC / Streamable HTTP 服务、8 个工具、`.live` 包编解码与校验（与 `@kne/live-package` 规范对齐）、编写指南 |
-| `resources/live-studio-mcp.mjs` | stdio → HTTP 桥接脚本源文件，启动时复制到应用数据目录供仅支持 stdio 的 MCP 客户端使用 |
+| `backend/mcp/` | 本地 MCP 实现：JSON-RPC / Streamable HTTP 服务、8 个工具、`.live` 包编解码与校验（与 `@kne/live-package` 规范对齐）、编写指南、`standalone.ts` 独立入口（本地执行 + 可选 HTTP 服务） |
+| `resources/live-studio-mcp.mjs` | 由 `backend/mcp/standalone.ts` 打包生成的单文件脚本（`npm run mcp:build`），作为 stdio 桥接/本地执行入口，启动时复制到应用数据目录 |
 | `tinyjs.json` | tinyjs 窗口外观、API 白名单、`.live` 文件关联声明 |
-| `src/App.tsx` / `App.css` | macOS 27 统一顶栏、查看/编辑会话同步、文件操作 |
+| `src/App.tsx` / `App.css` | macOS 27 统一顶栏、查看/编辑会话同步、文件操作、导出菜单 |
+| `src/exporter.ts` | 导出实现：自包含 HTML 快照、html-to-image 高清 PNG、隐藏窗口 printToPDF 矢量 PDF（jspdf 回退） |
+| `src/export-window.ts` / `export.html` | 隐藏导出窗口：按内容实际尺寸创建，渲染导出 HTML 后调用原生 printToPDF（无空白、无闪烁） |
 | `src/preview.tsx` / `preview.html` / `src/protocol.ts` | 安全模式隔离页与白名单 `postMessage` 协议 |
 | `src/history-store.ts` | 编辑器 `history` 接口适配，scope 按 `.live` 文件路径重映射，安全模式代理 |
 | `src/app-settings.tsx` | 最外层 `PureGlobal`、语言/主题色同步、preset remotes / libs 注入 |

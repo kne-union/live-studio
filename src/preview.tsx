@@ -9,6 +9,7 @@ import { AppSettingsProvider, type SettingsState } from './app-settings';
 import { CHANNEL, isHostMessage, type SandboxMessage } from './protocol';
 import { installSiteFetchInterceptor } from './site-auth';
 import { createProxyHistoryStore } from './history-store';
+import { captureExport, findLiveRoot, measureExportSize } from './exporter';
 import './sandbox-clipboard';
 
 // 沙箱运行在 opaque origin（sandbox="allow-scripts"），先剥离 tinyjs 注入的桥接对象，
@@ -47,6 +48,8 @@ function SandboxApp() {
   const docKeyRef = useRef('draft:未命名.live');
   const editingRef = useRef(false);
   const baselineRef = useRef('');
+  const localeRef = useRef<'zh-CN' | 'en-US'>('zh-CN');
+  localeRef.current = initial?.locale || 'zh-CN';
   const historyStore = useMemo(() => createProxyHistoryStore(() => docKeyRef.current, post), []);
 
   useEffect(() => {
@@ -88,6 +91,49 @@ function SandboxApp() {
         });
       } else if (msg.type === 'history-response') {
         historyStore.handleResponse(msg);
+      } else if (msg.type === 'export-request') {
+        // 沙箱内无法访问宿主能力：在当前文档内生成 HTML / PNG 快照或测量内容尺寸后回传宿主
+        if (msg.format === 'measure') {
+          const root = findLiveRoot(editingRef.current);
+          if (!root) {
+            post({ channel: CHANNEL, type: 'export-response', requestId: msg.requestId, ok: false, error: 'no rendered content' });
+          } else {
+            const size = measureExportSize(root);
+            post({
+              channel: CHANNEL,
+              type: 'export-response',
+              requestId: msg.requestId,
+              ok: true,
+              width: size.width,
+              height: size.height,
+            });
+          }
+          return;
+        }
+        const format = msg.format;
+        const run = async () => {
+          const root = findLiveRoot(editingRef.current);
+          if (!root) throw new Error('no rendered content');
+          return captureExport(root, format, {
+            title: msg.title || 'Live Component',
+            lang: localeRef.current,
+            size: { width: msg.width, height: msg.height },
+          });
+        };
+        void run().then(
+          payload => post({
+            channel: CHANNEL,
+            type: 'export-response',
+            requestId: msg.requestId,
+            ok: true,
+            format: payload.format,
+            content: payload.format === 'html' ? payload.content : undefined,
+            base64: payload.format === 'png' ? payload.base64 : undefined,
+            width: payload.width,
+            height: payload.height,
+          }),
+          err => post({ channel: CHANNEL, type: 'export-response', requestId: msg.requestId, ok: false, error: String(err) }),
+        );
       }
     };
     window.addEventListener('message', onMessage);
