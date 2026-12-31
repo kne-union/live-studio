@@ -141,7 +141,6 @@ export function createStarterPackage(locale: StarterLocale = 'zh-CN'): { manifes
   };
 
   const entry = `<div className="starter-card" style={{ '--starter-accent': props.accent }}>
-  <span className="starter-glow" aria-hidden="true" />
   <div className="starter-head">
     <span className="starter-icon" aria-hidden="true">
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
@@ -189,23 +188,10 @@ ${text.formatItems.map(item => `      <li>${item}</li>`).join('\n')}
       transparent 62%
     ),
     rgba(255, 255, 255, 0.78);
-  box-shadow:
-    0 18px 40px -26px color-mix(in srgb, var(--starter-accent) 70%, transparent),
-    0 2px 10px rgba(15, 23, 42, 0.06);
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
   color: #1d1d1f;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   line-height: 1.5;
-}
-
-.starter-glow {
-  position: absolute;
-  top: -72px;
-  right: -56px;
-  width: 190px;
-  height: 190px;
-  border-radius: 50%;
-  background: radial-gradient(circle, color-mix(in srgb, var(--starter-accent) 38%, transparent), transparent 68%);
-  pointer-events: none;
 }
 
 .starter-head {
@@ -225,7 +211,6 @@ ${text.formatItems.map(item => `      <li>${item}</li>`).join('\n')}
   border-radius: 14px;
   color: #fff;
   background: linear-gradient(135deg, var(--starter-accent), color-mix(in srgb, var(--starter-accent) 55%, #ffffff));
-  box-shadow: 0 10px 20px -10px color-mix(in srgb, var(--starter-accent) 80%, transparent);
 }
 
 .starter-copy {
@@ -327,7 +312,6 @@ ${text.formatItems.map(item => `      <li>${item}</li>`).join('\n')}
   height: 6px;
   border-radius: 50%;
   background: var(--starter-accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--starter-accent) 22%, transparent);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -340,9 +324,7 @@ ${text.formatItems.map(item => `      <li>${item}</li>`).join('\n')}
       ),
       rgba(255, 255, 255, 0.06);
     border-color: rgba(255, 255, 255, 0.14);
-    box-shadow:
-      0 18px 40px -26px color-mix(in srgb, var(--starter-accent) 80%, transparent),
-      0 2px 10px rgba(0, 0, 0, 0.35);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
     color: rgba(255, 255, 255, 0.92);
   }
 

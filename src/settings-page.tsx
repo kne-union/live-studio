@@ -143,7 +143,8 @@ const TEXT = {
     mcpRunning: '服务运行中',
     mcpStopped: '服务未启动',
     mcpEnable: '启用本地 MCP 服务',
-    mcpEnableHint: '关闭后本地端点停止监听，设置会保存，下次启动保持关闭',
+    mcpEnableHint: '默认开启，服务作为独立后台进程运行并注册开机自启动；关闭后立即停止并移除开机自启动',
+    mcpInAppHint: '未检测到 Node.js：MCP 目前仅在 Live Studio 运行时可用；安装 Node.js 后可后台常驻并开机自启。',
     mcpDisabledHint: '本地 MCP 服务已关闭，打开上方开关即可重新启动。',
     mcpToggleFailed: '切换 MCP 服务失败',
     mcpEndpoint: '端点地址（HTTP）',
@@ -157,7 +158,7 @@ const TEXT = {
     mcpCursor: 'Cursor / 支持 HTTP 的客户端',
     mcpClaudeCode: 'Claude Code 命令',
     mcpStdio: '仅支持 stdio 的客户端（如 Claude Desktop）',
-    mcpBridgeHint: '桥接脚本已自动写入应用数据目录，无需手动准备；使用前请确保本机已安装 Node.js。',
+    mcpBridgeHint: '桥接脚本已自动写入应用数据目录，无需手动准备；使用前请确保本机已安装 Node.js。应用打开时转发到后台服务（可读取当前文档、在窗口打开文件）；应用未打开时也能直接在本地运行（读写与校验 .live 文件）。',
     mcpUnavailable: '无法获取 MCP 服务信息',
     mcpTools: '可用工具：live_get_guide、live_list_packages、live_read_package、live_create_package、live_update_package、live_validate_package、live_open_in_studio、live_get_active_document',
   },
@@ -262,7 +263,8 @@ const TEXT = {
     mcpRunning: 'Server running',
     mcpStopped: 'Server not running',
     mcpEnable: 'Enable local MCP server',
-    mcpEnableHint: 'Turning it off stops the local endpoint; the setting is saved and kept off on next launch',
+    mcpEnableHint: 'On by default: runs as a standalone background process and registers at login; turning it off stops it and removes the login item',
+    mcpInAppHint: 'Node.js not found: MCP is only available while Live Studio is running; install Node.js to keep it running in the background and start at login.',
     mcpDisabledHint: 'Local MCP server is off. Turn on the switch above to start it again.',
     mcpToggleFailed: 'Failed to toggle MCP server',
     mcpEndpoint: 'Endpoint (HTTP)',
@@ -276,7 +278,7 @@ const TEXT = {
     mcpCursor: 'Cursor / HTTP-capable clients',
     mcpClaudeCode: 'Claude Code command',
     mcpStdio: 'stdio-only clients (e.g. Claude Desktop)',
-    mcpBridgeHint: 'The bridge script is written to the app data directory automatically; Node.js must be installed locally.',
+    mcpBridgeHint: 'The bridge script is written to the app data directory automatically; Node.js must be installed locally. When Live Studio is running it forwards to the background server (current document and open-in-window); when Live Studio is closed it runs tools locally (read, write and validate .live packages).',
     mcpUnavailable: 'Unable to read MCP server info',
     mcpTools: 'Tools: live_get_guide, live_list_packages, live_read_package, live_create_package, live_update_package, live_validate_package, live_open_in_studio, live_get_active_document',
   },
@@ -289,7 +291,17 @@ export interface SettingsPageHandle {
 
 type SettingsTab = 'general' | 'remotes' | 'libs' | 'sites' | 'mcp';
 type SiteForm = { name: string; host: string; appId?: string; secretKey?: string };
-type McpInfo = { running: boolean; enabled: boolean; url: string; token: string; port: number | null; bridgePath?: string; error?: string };
+type McpInfo = {
+  running: boolean;
+  enabled: boolean;
+  url: string;
+  token: string;
+  port: number | null;
+  bridgePath?: string;
+  standalone?: boolean;
+  autostart?: boolean;
+  error?: string;
+};
 type RemoteForm = { name: string; url?: string; tpl?: string; defaultVersion?: string; configUrl?: string };
 type LibForm = {
   source: 'npm' | 'url';
@@ -794,8 +806,7 @@ const SettingsPage = forwardRef<SettingsPageHandle>(function SettingsPage(_props
       mcpServers: {
         'live-studio': {
           command: 'node',
-          args: [mcpInfo?.bridgePath || '/path/to/live-studio/resources/live-studio-mcp.mjs'],
-          env: { LIVE_STUDIO_MCP_URL: mcpUrl, LIVE_STUDIO_MCP_TOKEN: mcpToken }
+          args: [mcpInfo?.bridgePath || '/path/to/live-studio/resources/live-studio-mcp.mjs']
         }
       }
     },
@@ -804,21 +815,21 @@ const SettingsPage = forwardRef<SettingsPageHandle>(function SettingsPage(_props
   );
   const mcpSteps = locale === 'en-US'
     ? [
-        <>Keep Live Studio running — the local MCP server starts with the app (controlled by the switch above) and stops when it closes.</>,
+        <>MCP is on by default and registered at login — it keeps working after Live Studio is closed, so HTTP clients do not need the app open.</>,
         <>WorkBuddy: edit <Text code>~/.workbuddy/mcp.json</Text> (or <Text code>.workbuddy/mcp.json</Text> in a project; Windows: <Text code>{'C:\\Users\\<name>\\.workbuddy\\mcp.json'}</Text>), merge the “WorkBuddy” config below into <Text code>mcpServers</Text> and save; or paste it under Plugins → MCP servers (Connectors → Custom MCP) and click “Trust” to enable.</>,
         <>Cursor: edit <Text code>~/.cursor/mcp.json</Text> (or <Text code>.cursor/mcp.json</Text> inside a project), paste the “Cursor / HTTP-capable clients” config below and save; then confirm <Text code>live-studio</Text> is enabled in Cursor Settings → MCP.</>,
         <>Claude Code: run the “Claude Code command” below in a terminal; <Text code>claude mcp list</Text> verifies the connection.</>,
         <>Claude Desktop: edit <Text code>~/Library/Application Support/Claude/claude_desktop_config.json</Text> (macOS) or <Text code>%APPDATA%\Claude\claude_desktop_config.json</Text> (Windows), paste the “stdio-only clients” config below and restart Claude Desktop.</>,
-        <>Other clients: add <Text code>{mcpUrl}</Text> as a Streamable HTTP MCP server with header <Text code>Authorization: Bearer &lt;token&gt;</Text>.</>,
+        <>Other clients: add <Text code>{mcpUrl}</Text> as a Streamable HTTP MCP server with header <Text code>Authorization: Bearer &lt;token&gt;</Text>; when Live Studio is closed, run <Text code>node {mcpInfo?.bridgePath || '/path/to/live-studio-mcp.mjs'} --http</Text> in a terminal to start a standalone HTTP endpoint.</>,
         <>Once connected, ask the agent to call <Text code>live_get_guide</Text> to get the .live authoring guide and start generating components.</>,
       ]
     : [
-        <>保持 Live Studio 打开：本地 MCP 服务随应用启动（可用上方开关启用/关闭），关闭应用后自动停止。</>,
+        <>MCP 服务默认开启并注册开机自启动，关闭 Live Studio 窗口后仍可使用；HTTP 客户端配置无需保持应用打开。</>,
         <>WorkBuddy：编辑 <Text code>~/.workbuddy/mcp.json</Text>（或项目内 <Text code>.workbuddy/mcp.json</Text>，Windows 为 <Text code>{'C:\\Users\\<用户名>\\.workbuddy\\mcp.json'}</Text>），把下方「WorkBuddy」配置合并进 <Text code>mcpServers</Text> 并保存；也可以在侧边栏 插件 → MCP 服务器（连接器 → 自定义 MCP）中粘贴配置，保存后点击「信任」启用。</>,
         <>Cursor：编辑 <Text code>~/.cursor/mcp.json</Text>（或项目内 <Text code>.cursor/mcp.json</Text>），粘贴下方「Cursor / 支持 HTTP 的客户端」配置并保存，再到 Cursor 设置 → MCP 中确认 <Text code>live-studio</Text> 已启用。</>,
         <>Claude Code：在终端运行下方「Claude Code 命令」，可用 <Text code>claude mcp list</Text> 确认已连接。</>,
         <>Claude Desktop：编辑 <Text code>~/Library/Application Support/Claude/claude_desktop_config.json</Text>（macOS）或 <Text code>%APPDATA%\Claude\claude_desktop_config.json</Text>（Windows），粘贴下方「仅支持 stdio 的客户端」配置并重启 Claude Desktop。</>,
-        <>其他客户端：添加 Streamable HTTP MCP 服务器 <Text code>{mcpUrl}</Text>，请求头填 <Text code>Authorization: Bearer &lt;token&gt;</Text>。</>,
+        <>其他客户端：添加 Streamable HTTP MCP 服务器 <Text code>{mcpUrl}</Text>，请求头填 <Text code>Authorization: Bearer &lt;token&gt;</Text>；应用未打开时可在终端运行 <Text code>node {mcpInfo?.bridgePath || '/path/to/live-studio-mcp.mjs'} --http</Text> 独立启动 HTTP 端点。</>,
         <>连接成功后，让 AI 调用 <Text code>live_get_guide</Text> 获取 .live 包编写指南即可开始生成组件。</>,
       ];
 
@@ -1101,6 +1112,11 @@ const SettingsPage = forwardRef<SettingsPageHandle>(function SettingsPage(_props
                   onChange={checked => void toggleMcp(checked)}
                 />
               </div>
+              {mcpInfo?.running && mcpInfo.standalone === false ? (
+                <div className="setting-row">
+                  <Text type="secondary" className="setting-hint">{t.mcpInAppHint}</Text>
+                </div>
+              ) : null}
               {mcpInfo?.running ? (
                 <>
                   <div className="setting-row">

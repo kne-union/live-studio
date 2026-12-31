@@ -4,6 +4,7 @@ import {
   ExportOutlined,
   FileAddOutlined,
   FolderOpenOutlined,
+  PlusOutlined,
   SafetyCertificateOutlined,
   SaveOutlined,
   SettingOutlined,
@@ -22,6 +23,18 @@ import { CHANNEL, isSandboxMessage, type HostMessage, type SettingsPayload } fro
 import { createNativeHistoryStore } from './history-store';
 import { installSiteFetchInterceptor } from './site-auth';
 import { readNativeClipboardText, writeNativeClipboardText } from './clipboard-bridge';
+import {
+  captureExport,
+  findLiveRoot,
+  measureExportSize,
+  normalizeExportSize,
+  printExportHtmlToPdf,
+  renderExportPdfFromPng,
+  type ExportCaptureFormat,
+  type ExportFormat,
+  type ExportPayload,
+  type ExportSize,
+} from './exporter';
 import './App.css';
 
 const PREFIX = 'LIVEPKG1:';
@@ -66,6 +79,23 @@ const TEXT = {
     associatedFailed: '打开关联文件失败',
     switchedTrusted: '已切换到可信模式',
     switchedSandbox: '已切换到安全模式',
+    export: '导出',
+    exportHtml: '导出 HTML',
+    exportHtmlDesc: '静态网页，可直接打开或嵌入',
+    exportPdf: '导出 PDF',
+    exportPdfDesc: '矢量文档，适合打印与分享',
+    exportPng: '导出 PNG',
+    exportPngDesc: '2 倍高清图片，可自定义宽高',
+    exporting: '正在导出…',
+    exported: '已导出',
+    cancelledExport: '已取消导出',
+    exportFailed: '导出失败',
+    exportEmpty: '当前没有可导出的内容',
+    exportSize: 'PNG 尺寸',
+    exportWidth: '宽度',
+    exportHeight: '高度',
+    exportAuto: '自动',
+    exportActual: '内容实际尺寸',
   },
   'en-US': {
     trusted: 'Trusted',
@@ -102,8 +132,37 @@ const TEXT = {
     associatedFailed: 'Failed to open associated file',
     switchedTrusted: 'Switched to trusted mode',
     switchedSandbox: 'Switched to safe mode',
+    export: 'Export',
+    exportHtml: 'Export HTML',
+    exportHtmlDesc: 'Static page, open or embed anywhere',
+    exportPdf: 'Export PDF',
+    exportPdfDesc: 'Vector document for printing and sharing',
+    exportPng: 'Export PNG',
+    exportPngDesc: '2x high-resolution image, custom size',
+    exporting: 'Exporting…',
+    exported: 'Exported',
+    cancelledExport: 'Export cancelled',
+    exportFailed: 'Export failed',
+    exportEmpty: 'Nothing to export',
+    exportSize: 'PNG size',
+    exportWidth: 'Width',
+    exportHeight: 'Height',
+    exportAuto: 'Auto',
+    exportActual: 'Content size',
   },
 } as const;
+
+const EXPORT_ITEMS = [
+  { format: 'html', titleKey: 'exportHtml', descKey: 'exportHtmlDesc' },
+  { format: 'pdf', titleKey: 'exportPdf', descKey: 'exportPdfDesc' },
+] as const;
+
+const PNG_ITEM = { format: 'png', titleKey: 'exportPng', descKey: 'exportPngDesc' } as const;
+
+type ExportWaiter = {
+  resolve: (payload: ExportPayload) => void;
+  reject: (error: Error) => void;
+};
 
 function toSettingsPayload(state: SettingsState): SettingsPayload {
   return {
@@ -149,6 +208,8 @@ export default function App() {
   const settingsPageRef = useRef<SettingsPageHandle | null>(null);
   const waitersRef = useRef<Map<number, (content: string) => void>>(new Map());
   const reqIdRef = useRef(0);
+  const exportWaitersRef = useRef<Map<number, ExportWaiter>>(new Map());
+  const exportReqIdRef = useRef(0);
   const modeRef = useRef<Mode>(defaultMode);
   const workspaceModeRef = useRef<WorkspaceMode>('view');
   const docContentRef = useRef('');
@@ -192,6 +253,9 @@ export default function App() {
   const [statusSticky, setStatusSticky] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportSize, setExportSize] = useState({ width: '', height: '' });
+  const [exportMeasure, setExportMeasure] = useState<{ width: number; height: number } | null>(null);
   const busyRef = useRef(false);
   const statusTimerRef = useRef<number | null>(null);
   const activeSyncTimerRef = useRef<number | null>(null);
@@ -346,8 +410,38 @@ export default function App() {
     post({ channel: CHANNEL, type: 'request-value', requestId });
   }), [post]);
 
-  const readCurrentContent = useCallback(async () => {
-    if (workspaceModeRef.current === 'view') return docContentRef.current;
+  /** 安全模式下由沙箱 iframe 生成导出快照或测量内容尺寸，宿主通过消息通道接收结果 */
+  const requestSandboxExport = useCallback(
+    (format: ExportCaptureFormat | 'measure', title: string, size: ExportSize = {}) => new Promise<ExportPayload>((resolve, reject) => {
+      const requestId = ++exportReqIdRef.current;
+      const timer = window.setTimeout(() => {
+        exportWaitersRef.current.delete(requestId);
+        reject(new Error('Sandbox export timeout'));
+      }, 30000);
+      exportWaitersRef.current.set(requestId, {
+        resolve: payload => {
+          window.clearTimeout(timer);
+          resolve(payload);
+        },
+        reject: error => {
+          window.clearTimeout(timer);
+          reject(error);
+        },
+      });
+      post({
+        channel: CHANNEL,
+        type: 'export-request',
+        requestId,
+        format,
+        title,
+        width: normalizeExportSize(size.width),
+        height: normalizeExportSize(size.height),
+      });
+    }),
+    [post]
+  );
+
+  const readCurrentContent = useCallback(async () => {    if (workspaceModeRef.current === 'view') return docContentRef.current;
     if (modeRef.current === 'trusted') {
       return trustedEditorRef.current?.getValue() ?? docContentRef.current;
     }
@@ -442,6 +536,105 @@ export default function App() {
       setBusy(false);
     }
   }, [performExitEdit, performSave, readCurrentContent, showError, text.saveFailed]);
+
+  /** 导出当前渲染结果为 HTML / PDF / PNG；查看与编辑模式共用 */
+  const handleExport = useCallback(async (format: ExportFormat) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    setExportOpen(false);
+    flashStatus(text.exporting, 15000);
+    try {
+      const tinyApi = api();
+      if (!tinyApi) throw new Error(text.apiUnavailable);
+      const rawName = docMetaRef.current.name || 'live-component';
+      const title = rawName.replace(/\.live$/i, '') || 'live-component';
+      const editing = workspaceModeRef.current === 'edit';
+      // 只有 PNG 支持自定义尺寸；HTML 与 PDF 始终按内容实际尺寸导出
+      const pngSize: ExportSize = {
+        width: normalizeExportSize(Number(exportSize.width)),
+        height: normalizeExportSize(Number(exportSize.height)),
+      };
+      const capture = async (kind: ExportCaptureFormat, size: ExportSize = {}): Promise<ExportPayload> => {
+        if (modeRef.current === 'trusted') {
+          const root = findLiveRoot(editing);
+          if (!root) throw new Error(text.exportEmpty);
+          return captureExport(root, kind, { title, lang: locale, size });
+        }
+        if (!sandboxReadyRef.current) throw new Error(text.exportEmpty);
+        return requestSandboxExport(kind, title, size);
+      };
+      if (format === 'html') {
+        const payload = await capture('html');
+        const saved = await tinyApi.call('saveExportFile', {
+          name: `${title}.html`,
+          ext: 'html',
+          content: payload.format === 'html' ? payload.content : '',
+        });
+        if (!saved) return flashStatus(text.cancelledExport);
+        flashStatus(`${text.exported} ${saved.name}`);
+        return;
+      }
+      if (format === 'png') {
+        const payload = await capture('png', pngSize);
+        const saved = await tinyApi.call('saveExportFile', {
+          name: `${title}.png`,
+          ext: 'png',
+          base64: payload.format === 'png' ? payload.base64 : '',
+        });
+        if (!saved) return flashStatus(text.cancelledExport);
+        flashStatus(`${text.exported} ${saved.name}`);
+        return;
+      }
+      // PDF：交给隐藏导出窗口（尺寸 = 内容实际尺寸）调用原生 printToPDF 输出矢量 PDF；
+      // 隐藏窗口不可用或失败时回退为 PNG 嵌入单页 PDF
+      const htmlPayload = await capture('html');
+      const html = htmlPayload.format === 'html' ? htmlPayload.content : '';
+      const path: string | null = await tinyApi.call('pickExportPath', { name: `${title}.pdf`, ext: 'pdf' });
+      if (!path) return flashStatus(text.cancelledExport);
+      try {
+        await printExportHtmlToPdf(html, path, { width: htmlPayload.width, height: htmlPayload.height });
+        flashStatus(`${text.exported} ${path.split(/[\\/]/).pop() || `${title}.pdf`}`);
+      } catch (printErr) {
+        window.tiny?.log(`[export] printToPDF failed, fallback to raster pdf: ${String(printErr)}`);
+        const pngPayload = await capture('png');
+        const base64 = pngPayload.format === 'png' ? pngPayload.base64 : '';
+        const pdfBase64 = await renderExportPdfFromPng(base64, pngPayload.width, pngPayload.height);
+        const saved = await tinyApi.call('saveExportFile', {
+          name: `${title}.pdf`,
+          ext: 'pdf',
+          base64: pdfBase64,
+          path,
+        });
+        if (!saved) return flashStatus(text.cancelledExport);
+        flashStatus(`${text.exported} ${saved.name}`);
+      }
+    } catch (err) {
+      showError(`${text.exportFailed}：${String(err)}`);
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }, [exportSize, flashStatus, locale, requestSandboxExport, showError, text]);
+
+  /** 打开导出菜单时测量当前窗口下内容的实际宽高，作为导出尺寸的默认值展示 */
+  const measureExportForMenu = useCallback(async () => {
+    try {
+      if (modeRef.current === 'trusted') {
+        const root = findLiveRoot(workspaceModeRef.current === 'edit');
+        setExportMeasure(root ? measureExportSize(root) : null);
+        return;
+      }
+      if (!sandboxReadyRef.current) {
+        setExportMeasure(null);
+        return;
+      }
+      const payload = await requestSandboxExport('measure', '');
+      setExportMeasure(payload.format === 'measure' ? { width: payload.width, height: payload.height } : null);
+    } catch {
+      setExportMeasure(null);
+    }
+  }, [requestSandboxExport]);
 
   const loadPendingFiles = useCallback(async () => {
     const tinyApi = api();
@@ -558,6 +751,21 @@ export default function App() {
           () => post({ channel: CHANNEL, type: 'clipboard-response', requestId: msg.requestId, ok: true }),
           err => post({ channel: CHANNEL, type: 'clipboard-response', requestId: msg.requestId, ok: false, error: String(err) }),
         );
+      } else if (msg.type === 'export-response') {
+        const waiter = exportWaitersRef.current.get(msg.requestId);
+        if (!waiter) return;
+        exportWaitersRef.current.delete(msg.requestId);
+        const width = msg.width ?? 1;
+        const height = msg.height ?? 1;
+        if (msg.ok && msg.format === 'html' && typeof msg.content === 'string') {
+          waiter.resolve({ format: 'html', content: msg.content, width, height });
+        } else if (msg.ok && msg.format === 'png' && typeof msg.base64 === 'string') {
+          waiter.resolve({ format: 'png', base64: msg.base64, width, height });
+        } else if (msg.ok && msg.format === undefined && msg.width !== undefined && msg.height !== undefined) {
+          waiter.resolve({ format: 'measure', width: msg.width, height: msg.height });
+        } else {
+          waiter.reject(new Error(msg.error || 'sandbox export failed'));
+        }
       } else if (msg.type === 'history-request') {
         const run = async () => {
           switch (msg.method) {
@@ -595,6 +803,25 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [handleFinish, handleSave]);
 
+  // 导出菜单：点击菜单外区域或按 Esc 关闭
+  useEffect(() => {
+    if (!exportOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Element | null;
+      if (target?.closest?.('.export-menu-anchor')) return;
+      setExportOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setExportOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [exportOpen]);
+
   useEffect(() => {
     if (!docContentRef.current) void handleNew();
     // 预热沙箱静态服务，切换到安全模式时可立即加载
@@ -607,6 +834,10 @@ export default function App() {
   }, [ensureSandboxUrl, handleNew, loadPendingFiles]);
 
   const inSettings = view === 'settings';
+
+  useEffect(() => {
+    if (inSettings) setExportOpen(false);
+  }, [inSettings]);
 
   return (
     <div className="studio" style={{ '--theme-color': themeColor } as CSSProperties}>
@@ -648,7 +879,7 @@ export default function App() {
             </>
           ) : (
             <>
-              <ToolButton label={text.new} icon={<FileAddOutlined />} disabled={busy} onClick={() => void handleNew()} />
+              <ToolButton label={text.new} icon={<PlusOutlined />} disabled={busy} onClick={() => void handleNew()} />
               <ToolButton label={text.open} icon={<FolderOpenOutlined />} disabled={busy} onClick={() => void handleOpen()} />
               <span className="toolbar-divider" />
               {workspaceMode === 'view' && (
@@ -662,7 +893,7 @@ export default function App() {
               {workspaceMode === 'edit' && (
                 <>
                   <ToolButton label={text.saveTitle} icon={<SaveOutlined />} disabled={busy} onClick={() => void handleSave(false)} />
-                  <ToolButton label={text.saveAs} icon={<ExportOutlined />} disabled={busy} onClick={() => void handleSave(true)} />
+                  <ToolButton label={text.saveAs} icon={<FileAddOutlined />} disabled={busy} onClick={() => void handleSave(true)} />
                   <ToolButton
                     label={text.finishTitle}
                     icon={<SwapOutlined />}
@@ -671,6 +902,91 @@ export default function App() {
                   />
                 </>
               )}
+              <div className={`export-menu-anchor${exportOpen ? ' is-open' : ''}`}>
+                <ToolButton
+                  label={text.export}
+                  icon={<ExportOutlined />}
+                  disabled={busy || (mode === 'sandbox' && !sandboxReady)}
+                  active={exportOpen}
+                  onClick={() => {
+                    setExportOpen(open => {
+                      const next = !open;
+                      if (next) void measureExportForMenu();
+                      return next;
+                    });
+                  }}
+                />
+                {exportOpen && (
+                  <div className="export-menu" role="menu" aria-label={text.export}>
+                    {EXPORT_ITEMS.map(item => (
+                      <button
+                        key={item.format}
+                        type="button"
+                        role="menuitem"
+                        className="export-menu-item"
+                        onClick={() => void handleExport(item.format)}
+                      >
+                        <span className="export-menu-item-main">
+                          <span className="export-menu-item-title">{text[item.titleKey]}</span>
+                          <span className="export-menu-item-desc">{text[item.descKey]}</span>
+                        </span>
+                        <span className="export-menu-item-ext">.{item.format}</span>
+                      </button>
+                    ))}
+                    <div className="export-png-group">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="export-menu-item"
+                        onClick={() => void handleExport(PNG_ITEM.format)}
+                      >
+                        <span className="export-menu-item-main">
+                          <span className="export-menu-item-title">{text[PNG_ITEM.titleKey]}</span>
+                          <span className="export-menu-item-desc">{text[PNG_ITEM.descKey]}</span>
+                        </span>
+                        <span className="export-menu-item-ext">.{PNG_ITEM.format}</span>
+                      </button>
+                      <div className="export-size">
+                        <div className="export-size-head">
+                          <span className="export-size-title">{text.exportSize}</span>
+                          <span className="export-size-actual">
+                            {exportMeasure
+                              ? `${text.exportActual} ${exportMeasure.width} × ${exportMeasure.height}`
+                              : text.exportAuto}
+                          </span>
+                        </div>
+                        <div className="export-size-fields">
+                          <label className="export-size-field">
+                            <span>{text.exportWidth}</span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={10000}
+                              inputMode="numeric"
+                              value={exportSize.width}
+                              placeholder={exportMeasure ? String(exportMeasure.width) : text.exportAuto}
+                              onChange={event => setExportSize(prev => ({ ...prev, width: event.target.value }))}
+                            />
+                          </label>
+                          <span className="export-size-times" aria-hidden="true">×</span>
+                          <label className="export-size-field">
+                            <span>{text.exportHeight}</span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={10000}
+                              inputMode="numeric"
+                              value={exportSize.height}
+                              placeholder={exportMeasure ? String(exportMeasure.height) : text.exportAuto}
+                              onChange={event => setExportSize(prev => ({ ...prev, height: event.target.value }))}
+                            />
+                          </label>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
             </>
           )}
           <span className="toolbar-divider" />

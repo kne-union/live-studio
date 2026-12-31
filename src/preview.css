@@ -9,6 +9,14 @@ body,
   overflow: hidden;
 }
 
+/* 与主界面保持一致的系统字体栈：避免沙箱使用浏览器默认字体（不同平台回退字体宽度不一致） */
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  color: #1d1d1f;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
 .sandbox-root {
   box-sizing: border-box;
   position: relative;
@@ -41,4 +49,25 @@ body,
   height: auto;
   min-height: 100%;
   overflow: visible;
+}
+
+/* 组件自身宽高小于容器可用区域时水平、垂直居中显示（超出时自动从顶部开始，不影响滚动） */
+div:has(> [data-live-root]) {
+  display: flex;
+  flex-direction: column;
+}
+
+div:has(> [data-live-root]) > [data-live-root] {
+  flex: 1 1 auto;
+}
+
+[data-live-root] {
+  min-height: 100%;
+  align-content: start;
+  align-content: safe center;
+}
+
+[data-live-root] > * {
+  margin-left: auto !important;
+  margin-right: auto !important;
 }

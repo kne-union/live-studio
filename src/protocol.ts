@@ -4,6 +4,22 @@
 
 export const CHANNEL = 'live-studio-sandbox';
 
+// 隐藏导出窗口（export.html）与宿主窗口之间通过 BroadcastChannel 通信：
+// 宿主把导出 HTML 与目标路径发给隐藏窗口，由该窗口按内容实际尺寸渲染并调用原生 printToPDF
+export const EXPORT_WINDOW_CHANNEL = 'live-studio-export-window';
+export const EXPORT_WINDOW_ID = 'live-studio-export';
+
+export type ExportWindowRequest = {
+  type: 'render';
+  id: number;
+  html: string;
+  path: string;
+};
+
+export type ExportWindowMessage =
+  | { type: 'ready' }
+  | { type: 'result'; id: number; ok: boolean; error?: string };
+
 export type SettingsPayload = {
   locale: 'zh-CN' | 'en-US';
   themeColor: string;
@@ -32,6 +48,7 @@ export type HostMessage =
   | { channel: typeof CHANNEL; type: 'preview-content'; content: string }
   | { channel: typeof CHANNEL; type: 'saved'; content: string }
   | { channel: typeof CHANNEL; type: 'clipboard-response'; requestId: number; ok: boolean; text?: string; error?: string }
+  | { channel: typeof CHANNEL; type: 'export-request'; requestId: number; format: 'html' | 'png' | 'measure'; title?: string; width?: number; height?: number }
   | ({ channel: typeof CHANNEL; type: 'settings' } & SettingsPayload);
 
 export type SandboxMessage =
@@ -49,7 +66,19 @@ export type SandboxMessage =
       record?: HistoryRecord;
     }
   | { channel: typeof CHANNEL; type: 'clipboard-read'; requestId: number }
-  | { channel: typeof CHANNEL; type: 'clipboard-write'; requestId: number; text: string };
+  | { channel: typeof CHANNEL; type: 'clipboard-write'; requestId: number; text: string }
+  | {
+      channel: typeof CHANNEL;
+      type: 'export-response';
+      requestId: number;
+      ok: boolean;
+      format?: 'html' | 'png';
+      content?: string;
+      base64?: string;
+      width?: number;
+      height?: number;
+      error?: string;
+    };
 
 const HISTORY_METHODS: HistoryMethod[] = ['list', 'get', 'append', 'remove', 'clear'];
 const MAX_HISTORY_PAYLOAD = 8 * 1024 * 1024;
@@ -79,6 +108,16 @@ export function isSandboxMessage(value: unknown): value is SandboxMessage {
   if (msg.type === 'clipboard-read') return typeof msg.requestId === 'number';
   if (msg.type === 'clipboard-write') {
     return typeof msg.requestId === 'number' && typeof msg.text === 'string' && msg.text.length <= MAX_CLIPBOARD_TEXT;
+  }
+  if (msg.type === 'export-response') {
+    return typeof msg.requestId === 'number'
+      && typeof msg.ok === 'boolean'
+      && (msg.format === undefined || msg.format === 'html' || msg.format === 'png')
+      && (msg.content === undefined || typeof msg.content === 'string')
+      && (msg.base64 === undefined || typeof msg.base64 === 'string')
+      && (msg.width === undefined || typeof msg.width === 'number')
+      && (msg.height === undefined || typeof msg.height === 'number')
+      && (msg.error === undefined || typeof msg.error === 'string');
   }
   if (msg.type === 'history-request') {
     return typeof msg.requestId === 'number'
@@ -112,6 +151,15 @@ export function isHostMessage(value: unknown): value is HostMessage {
   }
   if (msg.type === 'preview-content') return typeof msg.content === 'string';
   if (msg.type === 'saved') return typeof msg.content === 'string';
+  if (msg.type === 'export-request') {
+    const validSize = (value: unknown) =>
+      value === undefined || (typeof value === 'number' && Number.isFinite(value) && value >= 1 && value <= 10000);
+    return typeof msg.requestId === 'number'
+      && (msg.format === 'html' || msg.format === 'png' || msg.format === 'measure')
+      && (msg.title === undefined || typeof msg.title === 'string')
+      && validSize(msg.width)
+      && validSize(msg.height);
+  }
   if (msg.type === 'request-value') return typeof msg.requestId === 'number';
   if (msg.type === 'history-response') {
     return typeof msg.requestId === 'number'

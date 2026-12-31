@@ -2,7 +2,7 @@
 // 宿主页面只通过 tiny.api.call 访问，权限由 tinyjs.json 的 api gate 控制
 
 import { fromBase64, toBase64 } from './base64.ts';
-import { getActiveDocument, getMcpInfo, initMcp, setActiveDocument, setMcpEnabled } from './mcp/runtime.ts';
+import { clearActiveDocumentFile, getActiveDocument, getMcpInfo, initMcp, setActiveDocument, setMcpEnabled } from './mcp/runtime.ts';
 
 const ALLOWED_ORIGINS = ['http://127.0.0.1:5173', 'app://localhost'];
 const DEV_SANDBOX_URL = 'http://127.0.0.1:5173/preview.html';
@@ -135,6 +135,19 @@ function baseName(path: string): string {
   return path.split(/[\\/]/).pop() || 'untitled.live';
 }
 
+const EXPORT_EXTS = ['html', 'pdf', 'png'];
+
+// 导出文件名只保留安全字符，并确保带正确扩展名（对话框可能不会自动补全）
+function sanitizeExportName(name: unknown, ext: string): string {
+  const raw = typeof name === 'string' && name.trim() ? name.trim() : 'export';
+  const base = raw.replace(/\.live$/i, '').replace(/[\\/:*?"<>|]/g, '_').trim() || 'export';
+  return base.toLowerCase().endsWith(`.${ext}`) ? base : `${base}.${ext}`;
+}
+
+function isExportPath(path: unknown, ext: string): path is string {
+  return typeof path === 'string' && path.toLowerCase().endsWith(`.${ext}`);
+}
+
 async function canUseDevServer(): Promise<boolean> {
   try {
     const res = await fetch(DEV_SANDBOX_URL, { method: 'HEAD' });
@@ -228,6 +241,15 @@ export async function init(app: TinyApp) {
     await initMcp(app, await mcpHooks(app));
   } catch (error) {
     console.error('[mcp] init failed', error);
+  }
+}
+
+// 应用退出时清理活动文档快照（独立 MCP 服务继续运行，但不再暴露已关闭的文档）
+export async function onQuit(app: TinyApp) {
+  try {
+    await clearActiveDocumentFile(app);
+  } catch {
+    // 忽略清理失败
   }
 }
 
@@ -352,18 +374,62 @@ export const api: Record<string, TinyApiHandler> = {
 
   setActiveDocument: async (
     { name, path, content }: { name?: string; path?: string | null; content?: string },
-    _app: TinyApp,
+    app: TinyApp,
     meta
   ) => {
     assertTrusted(meta);
     if (content !== undefined && content !== null && typeof content !== 'string') {
       throw new Error('invalid document content');
     }
-    return setActiveDocument({ name, path, content });
+    return setActiveDocument({ name, path, content }, app);
   },
 
   getActiveDocument: async (_params, _app: TinyApp, meta) => {
     assertTrusted(meta);
     return getActiveDocument();
+  },
+
+  saveExportFile: async (
+    { name, ext, content, base64, path: providedPath }: { name?: string; ext?: string; content?: string; base64?: string; path?: string },
+    app: TinyApp,
+    meta
+  ) => {
+    assertTrusted(meta);
+    const type = typeof ext === 'string' ? ext.toLowerCase() : '';
+    if (!EXPORT_EXTS.includes(type)) throw new Error('invalid export type');
+    const hasContent = typeof content === 'string';
+    const hasBase64 = typeof base64 === 'string';
+    if (hasContent === hasBase64) throw new Error('invalid export payload');
+    let path: string | null = null;
+    if (typeof providedPath === 'string' && providedPath) {
+      if (!isExportPath(providedPath, type)) throw new Error('invalid export path');
+      path = providedPath;
+    } else {
+      path = await app.dialog.saveFile({ types: [type], name: sanitizeExportName(name, type) });
+    }
+    if (!path) return null;
+    if (!isExportPath(path, type)) throw new Error('invalid export path');
+    const bytes = hasContent ? new TextEncoder().encode(content) : fromBase64(base64 as string);
+    await tjs.writeFile(path, bytes);
+    return { path, name: baseName(path) };
+  },
+
+  pickExportPath: async ({ name, ext }: { name?: string; ext?: string }, app: TinyApp, meta) => {
+    assertTrusted(meta);
+    const type = typeof ext === 'string' ? ext.toLowerCase() : '';
+    if (!EXPORT_EXTS.includes(type)) throw new Error('invalid export type');
+    const path = await app.dialog.saveFile({ types: [type], name: sanitizeExportName(name, type) });
+    if (!path) return null;
+    if (!isExportPath(path, type)) throw new Error('invalid export path');
+    return path;
+  },
+
+  exportPdf: async ({ path }: { path?: string }, app: TinyApp, meta) => {
+    assertTrusted(meta);
+    if (!isExportPath(path, 'pdf')) throw new Error('invalid export path');
+    const target = app as TinyApp & { printToPDF?: (file: string) => Promise<{ path: string }> };
+    if (typeof target.printToPDF !== 'function') throw new Error('printToPDF unavailable');
+    await target.printToPDF(path);
+    return { path, name: baseName(path) };
   }
 };
