@@ -175,8 +175,17 @@ export type ExportContainer = {
   cleanup: () => void;
 };
 
-/** 把渲染根克隆到离屏白底容器（默认按内容实际宽高，可指定宽高），供 HTML 序列化与 PNG 截图共用 */
-export function createExportContainer(root: Element, size: ExportSize = {}): ExportContainer {
+export type ExportContainerOptions = {
+  /** 容器背景色；PNG 截图默认透明，HTML / PDF 导出走 EXPORT_OVERRIDE_CSS 的白底 */
+  background?: string;
+};
+
+/** 把渲染根克隆到离屏容器（默认透明背景，可指定宽高），供 HTML 序列化与 PNG 截图共用 */
+export function createExportContainer(
+  root: Element,
+  size: ExportSize = {},
+  options: ExportContainerOptions = {}
+): ExportContainer {
   const measured = measureExportSize(root);
   const width = normalizeExportSize(size.width) ?? measured.width;
   const fixedHeight = normalizeExportSize(size.height);
@@ -193,7 +202,7 @@ export function createExportContainer(root: Element, size: ExportSize = {}): Exp
     `width: ${width}px`,
     fixedHeight !== undefined ? `height: ${fixedHeight}px` : '',
     fixedHeight !== undefined ? 'overflow: hidden' : '',
-    'background: #fff',
+    `background: ${options.background ?? 'transparent'}`,
     `font-family: ${EXPORT_FONT_FAMILY}`,
     '-webkit-text-size-adjust: 100%',
     'text-size-adjust: 100%',
@@ -240,11 +249,10 @@ ${EXPORT_OVERRIDE_CSS}
 </html>`;
 }
 
-/** 使用 html-to-image 生成 2 倍像素比 PNG，返回 base64（不含 data URL 前缀） */
+/** 使用 html-to-image 生成 2 倍像素比透明背景 PNG，返回 base64（不含 data URL 前缀） */
 export async function renderExportPng(container: HTMLElement): Promise<string> {
   const dataUrl = await toPng(container, {
     pixelRatio: EXPORT_PIXEL_RATIO,
-    backgroundColor: '#ffffff',
     style: { position: 'static', left: 'auto', top: 'auto', margin: '0' },
   });
   const comma = dataUrl.indexOf(',');
@@ -252,13 +260,16 @@ export async function renderExportPng(container: HTMLElement): Promise<string> {
   return dataUrl.slice(comma + 1);
 }
 
-/** 在渲染侧抓取导出数据：HTML 文本或 PNG base64 */
+/** 在渲染侧抓取导出数据：HTML 文本或 PNG base64；PNG 可通过 background 指定背景色（默认透明） */
 export async function captureExport(
   root: Element,
   format: ExportCaptureFormat,
-  options: { title: string; lang?: string; size?: ExportSize }
+  options: { title: string; lang?: string; size?: ExportSize; background?: string }
 ): Promise<ExportCapturePayload> {
-  const { container, width, height, fixedHeight, cleanup } = createExportContainer(root, options.size);
+  // PNG 默认透明背景，可选背景色；HTML 序列化由 EXPORT_OVERRIDE_CSS 提供白底
+  const { container, width, height, fixedHeight, cleanup } = createExportContainer(root, options.size, {
+    background: format === 'png' ? options.background ?? 'transparent' : '#fff',
+  });
   try {
     if (format === 'html') {
       return {
@@ -292,6 +303,9 @@ export async function renderExportPdfFromPng(base64: string, width: number, heig
     compress: true,
     hotfixes: ['px_scaling'],
   });
+  // 导出的 PNG 默认透明背景，PDF 页面补一层白底，避免部分阅读器显示为黑底
+  pdf.setFillColor(255, 255, 255);
+  pdf.rect(0, 0, width, height, 'F');
   pdf.addImage(`data:image/png;base64,${base64}`, 'PNG', 0, 0, width, height);
   const dataUri = pdf.output('datauristring');
   const comma = dataUri.indexOf(',');

@@ -48,7 +48,7 @@ export type HostMessage =
   | { channel: typeof CHANNEL; type: 'preview-content'; content: string }
   | { channel: typeof CHANNEL; type: 'saved'; content: string }
   | { channel: typeof CHANNEL; type: 'clipboard-response'; requestId: number; ok: boolean; text?: string; error?: string }
-  | { channel: typeof CHANNEL; type: 'export-request'; requestId: number; format: 'html' | 'png' | 'measure'; title?: string; width?: number; height?: number }
+  | { channel: typeof CHANNEL; type: 'export-request'; requestId: number; format: 'html' | 'png' | 'measure'; title?: string; width?: number; height?: number; background?: string }
   | ({ channel: typeof CHANNEL; type: 'settings' } & SettingsPayload);
 
 export type SandboxMessage =
@@ -154,11 +154,16 @@ export function isHostMessage(value: unknown): value is HostMessage {
   if (msg.type === 'export-request') {
     const validSize = (value: unknown) =>
       value === undefined || (typeof value === 'number' && Number.isFinite(value) && value >= 1 && value <= 10000);
+    const validBackground = (value: unknown) =>
+      value === undefined
+      || value === 'transparent'
+      || (typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value));
     return typeof msg.requestId === 'number'
       && (msg.format === 'html' || msg.format === 'png' || msg.format === 'measure')
       && (msg.title === undefined || typeof msg.title === 'string')
       && validSize(msg.width)
-      && validSize(msg.height);
+      && validSize(msg.height)
+      && validBackground(msg.background);
   }
   if (msg.type === 'request-value') return typeof msg.requestId === 'number';
   if (msg.type === 'history-response') {

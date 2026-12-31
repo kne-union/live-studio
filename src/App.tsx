@@ -96,6 +96,10 @@ const TEXT = {
     exportHeight: '高度',
     exportAuto: '自动',
     exportActual: '内容实际尺寸',
+    exportBg: 'PNG 背景',
+    exportBgEnable: '使用背景色',
+    exportBgColor: '背景色',
+    exportTransparent: '透明',
   },
   'en-US': {
     trusted: 'Trusted',
@@ -149,6 +153,10 @@ const TEXT = {
     exportHeight: 'Height',
     exportAuto: 'Auto',
     exportActual: 'Content size',
+    exportBg: 'PNG background',
+    exportBgEnable: 'Fill background',
+    exportBgColor: 'Background color',
+    exportTransparent: 'Transparent',
   },
 } as const;
 
@@ -255,6 +263,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [exportSize, setExportSize] = useState({ width: '', height: '' });
+  const [exportBg, setExportBg] = useState({ enabled: false, color: '#ffffff' });
   const [exportMeasure, setExportMeasure] = useState<{ width: number; height: number } | null>(null);
   const busyRef = useRef(false);
   const statusTimerRef = useRef<number | null>(null);
@@ -412,7 +421,7 @@ export default function App() {
 
   /** 安全模式下由沙箱 iframe 生成导出快照或测量内容尺寸，宿主通过消息通道接收结果 */
   const requestSandboxExport = useCallback(
-    (format: ExportCaptureFormat | 'measure', title: string, size: ExportSize = {}) => new Promise<ExportPayload>((resolve, reject) => {
+    (format: ExportCaptureFormat | 'measure', title: string, size: ExportSize = {}, background?: string) => new Promise<ExportPayload>((resolve, reject) => {
       const requestId = ++exportReqIdRef.current;
       const timer = window.setTimeout(() => {
         exportWaitersRef.current.delete(requestId);
@@ -436,6 +445,7 @@ export default function App() {
         title,
         width: normalizeExportSize(size.width),
         height: normalizeExportSize(size.height),
+        background,
       });
     }),
     [post]
@@ -555,14 +565,14 @@ export default function App() {
         width: normalizeExportSize(Number(exportSize.width)),
         height: normalizeExportSize(Number(exportSize.height)),
       };
-      const capture = async (kind: ExportCaptureFormat, size: ExportSize = {}): Promise<ExportPayload> => {
+      const capture = async (kind: ExportCaptureFormat, size: ExportSize = {}, background?: string): Promise<ExportPayload> => {
         if (modeRef.current === 'trusted') {
           const root = findLiveRoot(editing);
           if (!root) throw new Error(text.exportEmpty);
-          return captureExport(root, kind, { title, lang: locale, size });
+          return captureExport(root, kind, { title, lang: locale, size, background });
         }
         if (!sandboxReadyRef.current) throw new Error(text.exportEmpty);
-        return requestSandboxExport(kind, title, size);
+        return requestSandboxExport(kind, title, size, background);
       };
       if (format === 'html') {
         const payload = await capture('html');
@@ -576,7 +586,9 @@ export default function App() {
         return;
       }
       if (format === 'png') {
-        const payload = await capture('png', pngSize);
+        // 默认透明背景；勾选「使用背景色」时按所选颜色填充
+        const pngBackground = exportBg.enabled ? exportBg.color : 'transparent';
+        const payload = await capture('png', pngSize, pngBackground);
         const saved = await tinyApi.call('saveExportFile', {
           name: `${title}.png`,
           ext: 'png',
@@ -615,7 +627,7 @@ export default function App() {
       busyRef.current = false;
       setBusy(false);
     }
-  }, [exportSize, flashStatus, locale, requestSandboxExport, showError, text]);
+  }, [exportBg, exportSize, flashStatus, locale, requestSandboxExport, showError, text]);
 
   /** 打开导出菜单时测量当前窗口下内容的实际宽高，作为导出尺寸的默认值展示 */
   const measureExportForMenu = useCallback(async () => {
@@ -981,6 +993,33 @@ export default function App() {
                               onChange={event => setExportSize(prev => ({ ...prev, height: event.target.value }))}
                             />
                           </label>
+                        </div>
+                      </div>
+                      <div className="export-bg">
+                        <div className="export-bg-head">
+                          <span className="export-size-title">{text.exportBg}</span>
+                          <span className="export-size-actual">
+                            {exportBg.enabled ? exportBg.color.toUpperCase() : text.exportTransparent}
+                          </span>
+                        </div>
+                        <div className="export-bg-row">
+                          <label className="export-bg-check">
+                            <input
+                              type="checkbox"
+                              checked={exportBg.enabled}
+                              onChange={event => setExportBg(prev => ({ ...prev, enabled: event.target.checked }))}
+                            />
+                            <span>{text.exportBgEnable}</span>
+                          </label>
+                          <input
+                            type="color"
+                            className="export-bg-picker"
+                            value={exportBg.color}
+                            disabled={!exportBg.enabled}
+                            aria-label={text.exportBgColor}
+                            title={text.exportBgColor}
+                            onChange={event => setExportBg(prev => ({ ...prev, color: event.target.value }))}
+                          />
                         </div>
                       </div>
                     </div>

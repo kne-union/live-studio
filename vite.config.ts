@@ -42,12 +42,25 @@ function localMonacoPlugin() {
  * 不影响 Monaco 通过 window.require 正常初始化。
  */
 function monacoRequireShimFix() {
+  // 生产构建（压缩后）是 `typeof require < "u"`，dev 预构建产物（rolldown-runtime）是
+  // `typeof require !== "undefined"`，两种写法都要固定为 false，否则 dev 模式下安全模式
+  // 编辑器仍会在 WebKit 下卡在 Loading（而本机 dev 服务可达时，安装版应用也会优先加载
+  // dev 沙箱页，导致应用内同样复现）。
+  const replaceShim = (code: string) =>
+    code
+      .replace(/typeof require\s*<\s*(["'`])u\1/g, 'false')
+      .replace(/typeof require\s*!==?\s*(["'`])undefined\1/g, 'false');
   return {
     name: 'monaco-require-shim-fix',
+    enforce: 'pre' as const,
+    transform(code: string, id: string) {
+      if (!id.includes('rolldown-runtime') || !code.includes('typeof require')) return null;
+      return { code: replaceShim(code), map: null };
+    },
     generateBundle(_options: unknown, bundle: Record<string, any>) {
       for (const item of Object.values(bundle)) {
         if (item.type === 'chunk') {
-          item.code = item.code.replace(/typeof require\s*<\s*(["'`])u\1/g, 'false');
+          item.code = replaceShim(item.code);
         }
       }
     },

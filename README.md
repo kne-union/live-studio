@@ -132,7 +132,7 @@ Both view mode and edit mode provide an "Export" menu in the top bar to export t
 
 - **HTML**: a self-contained static page (all styles inlined) that can be opened, shared, or embedded directly
 - **PDF**: a vector PDF produced via native `printToPDF` from a hidden export window (page size equals the actual content width/height, no blank space; single page on macOS, automatic pagination on Windows / Linux), with no overlay or flicker in the main window; falls back to a single-page PDF embedding a PNG when the hidden window is unavailable
-- **PNG**: 2x pixel ratio high-resolution image; the menu includes a "PNG size" section (grouped with the PNG item)
+- **PNG**: 2x pixel ratio high-resolution image; the menu includes a "PNG size" section and a "PNG background" section (grouped with the PNG item) — the background is transparent by default, and you can enable "Fill background" and pick a color if needed
 
 HTML and PDF always output at the actual content width/height under the current window layout; only PNG supports custom size: leave width/height empty for auto (width = actual content width, height = actual content height at that width), range 1–10000px, and the menu also shows the actual content size. Export is based on a DOM snapshot of the current rendering (WYSIWYG) and requires no network. In security mode the isolated page generates the snapshot and sends it back to the host through whitelisted messages for saving; in trusted mode it is generated directly in the host. Exporting in edit mode exports the preview of the current editing content.
 

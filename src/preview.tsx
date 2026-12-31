@@ -118,6 +118,7 @@ function SandboxApp() {
             title: msg.title || 'Live Component',
             lang: localeRef.current,
             size: { width: msg.width, height: msg.height },
+            background: msg.background,
           });
         };
         void run().then(
