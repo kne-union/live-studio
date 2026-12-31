@@ -308,14 +308,14 @@ export default function App() {
   const handleNew = useCallback(async () => {
     setBusy(true);
     try {
-      const content = await encodeLiveStorage(createStarterPackage());
-      deliver(content, null, '未命名.live', false);
+      const content = await encodeLiveStorage(createStarterPackage(locale));
+      deliver(content, null, locale === 'en-US' ? 'Untitled.live' : '未命名.live', false);
     } catch (err) {
       showError(`${text.newFailed}：${String(err)}`);
     } finally {
       setBusy(false);
     }
-  }, [deliver, showError, text.newFailed]);
+  }, [deliver, locale, showError, text.newFailed]);
 
   const handleOpen = useCallback(async () => {
     const tinyApi = api();

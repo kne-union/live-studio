@@ -1,16 +1,92 @@
 import { stringifyManifest } from '@kne/live-package';
 
+export type StarterLocale = 'zh-CN' | 'en-US';
+
+const STARTER_TEXT: Record<StarterLocale, {
+  description: string;
+  title: string;
+  subtitle: string;
+  tags: string[];
+  formatTitle: string;
+  formatItems: string[];
+  foot: string;
+  readme: string;
+}> = {
+  'zh-CN': {
+    description: 'Live Component 起步模板：欢迎卡片示例与 .live 功能说明',
+    title: '你好，Live Component',
+    subtitle: '编辑源码即可实时预览；样式、子组件与资源都打包在这一个 .live 文件里。',
+    tags: ['单文件封装', '免构建', '样式隔离', '沙箱运行'],
+    formatTitle: '.live 组件是什么',
+    formatItems: [
+      '单文件即组件：清单、源码、样式与资源全部打包在一个 .live 文件里',
+      '实时预览：编辑即生效，支持子组件拆分与明暗主题自适应',
+      '可扩展：可组合远程组件与工具库，也支持本地 AI 通过 MCP 生成和编辑',
+    ],
+    foot: '在「设置」中可配置远程组件、工具库与本地 MCP',
+    readme: `# StarterCard
+
+Live Component（\`.live\`）起步模板：一个自包含的 React 组件包。
+
+## 它能做什么
+
+- 单文件即组件：清单、源码、样式与资源全部打包在一个 \`.live\` 文件里
+- 实时预览：在 Live Studio 中编辑即生效，支持子组件拆分与明暗主题自适应
+- 可扩展：可组合远程组件与工具库，也支持本地 AI Agent 通过 MCP 生成和编辑
+
+## 文件说明
+
+- \`manifest.json\`：组件清单与可配置参数（title、subtitle、accent、tags）
+- \`src/index.jsx\`：欢迎卡片入口
+- \`src/Chip.jsx\`：标签子组件
+- \`src/styles/index.css\`：卡片样式
+`
+  },
+  'en-US': {
+    description: 'Live Component starter template: welcome card example and .live capabilities',
+    title: 'Hello, Live Component',
+    subtitle: 'Edit the source for instant preview; styles, sub-components and assets all live in this single .live file.',
+    tags: ['Single-file', 'No build', 'Scoped CSS', 'Sandboxed'],
+    formatTitle: 'What is a .live component',
+    formatItems: [
+      'Single-file component: manifest, source, styles and assets all packed into one .live file',
+      'Live preview: edits apply instantly, with sub-components and light/dark theme support',
+      'Extensible: compose remote components and libraries, and let local AI create or edit via MCP',
+    ],
+    foot: 'Configure remote components, libraries and the local MCP server in Settings',
+    readme: `# StarterCard
+
+Live Component (\`.live\`) starter template: a self-contained React component package.
+
+## What it does
+
+- Single-file component: manifest, source, styles and assets all live in one \`.live\` file
+- Live preview: edits apply instantly in Live Studio, with sub-components and light/dark theme support
+- Extensible: compose remote components and libraries, and let local AI agents create and edit via MCP
+
+## Files
+
+- \`manifest.json\`: component manifest and configurable props (title, subtitle, accent, tags)
+- \`src/index.jsx\`: welcome card entry
+- \`src/Chip.jsx\`: tag sub-component
+- \`src/styles/index.css\`: card styles
+`
+  },
+};
+
 /**
  * 新建文件时使用的起步模板：
  * 一张简洁的欢迎卡片，演示 props、子组件、样式三类基础能力，便于直接在此基础上修改。
+ * 文案随界面语言（zh-CN / en-US）切换。
  */
-export function createStarterPackage(): { manifest: Record<string, unknown>; files: Record<string, string> } {
+export function createStarterPackage(locale: StarterLocale = 'zh-CN'): { manifest: Record<string, unknown>; files: Record<string, string> } {
+  const text = STARTER_TEXT[locale] || STARTER_TEXT['zh-CN'];
   const manifest = {
     specVersion: '1.0.0',
     name: 'StarterCard',
     displayName: 'Live Starter',
     version: '1.0.0',
-    description: 'Live Component 起步模板：欢迎卡片示例与 .live 功能说明',
+    description: text.description,
     remotes: [],
     entry: 'src/index.jsx',
     scope: {},
@@ -42,24 +118,24 @@ export function createStarterPackage(): { manifest: Record<string, unknown>; fil
       schema: {
         type: 'object',
         properties: {
-          title: { type: 'string', default: '你好，Live Component' },
+          title: { type: 'string', default: text.title },
           subtitle: {
             type: 'string',
-            default: '编辑源码即可实时预览；样式、子组件与资源都打包在这一个 .live 文件里。',
+            default: text.subtitle,
           },
           accent: { type: 'string', default: '#22c3e6' },
           tags: {
             type: 'array',
             items: { type: 'string' },
-            default: ['JSX', '样式', '子组件'],
+            default: text.tags,
           },
         },
       },
       defaults: {
-        title: '你好，Live Component',
-        subtitle: '编辑源码即可实时预览；样式、子组件与资源都打包在这一个 .live 文件里。',
+        title: text.title,
+        subtitle: text.subtitle,
         accent: '#22c3e6',
-        tags: ['JSX', '样式', '子组件'],
+        tags: text.tags,
       },
     },
   };
@@ -83,16 +159,14 @@ export function createStarterPackage(): { manifest: Record<string, unknown>; fil
     ))}
   </div>
   <div className="starter-format">
-    <div className="starter-format-title">.live 组件是什么</div>
+    <div className="starter-format-title">${text.formatTitle}</div>
     <ul className="starter-format-list">
-      <li>单文件即组件：清单、源码、样式与资源全部打包在一个 .live 文件里</li>
-      <li>实时预览：编辑即生效，支持子组件拆分与明暗主题自适应</li>
-      <li>可扩展：可组合远程组件与工具库，也支持本地 AI 通过 MCP 生成和编辑</li>
+${text.formatItems.map(item => `      <li>${item}</li>`).join('\n')}
     </ul>
   </div>
   <div className="starter-foot">
     <span className="starter-dot" aria-hidden="true" />
-    在「设置」中可配置远程组件、工具库与本地 MCP
+    ${text.foot}
   </div>
 </div>
 `;
@@ -295,23 +369,7 @@ export function createStarterPackage(): { manifest: Record<string, unknown>; fil
 }
 `;
 
-  const readme = `# StarterCard
-
-Live Component（\`.live\`）起步模板：一个自包含的 React 组件包。
-
-## 它能做什么
-
-- 单文件即组件：清单、源码、样式与资源全部打包在一个 \`.live\` 文件里
-- 实时预览：在 Live Studio 中编辑即生效，支持子组件拆分与明暗主题自适应
-- 可扩展：可组合远程组件与工具库，也支持本地 AI Agent 通过 MCP 生成和编辑
-
-## 文件说明
-
-- \`manifest.json\`：组件清单与可配置参数（title、subtitle、accent、tags）
-- \`src/index.jsx\`：欢迎卡片入口
-- \`src/Chip.jsx\`：标签子组件
-- \`src/styles/index.css\`：卡片样式
-`;
+  const readme = text.readme;
 
   return {
     manifest,
