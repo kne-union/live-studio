@@ -24,6 +24,8 @@
       "dialog.openFile",
       "dialog.saveFile",
       "log",
+      "clip.read",
+      "clip.write",
       "openLiveFile",
       "saveLiveFile",
       "writeLiveFile",
@@ -36,7 +38,11 @@
       "historyGet",
       "historyAppend",
       "historyRemove",
-      "historyClear"
+      "historyClear",
+      "getMcpInfo",
+      "setMcpEnabled",
+      "setActiveDocument",
+      "getActiveDocument"
     ]
   },
   "backend": "backend/main.ts",

@@ -1,8 +1,10 @@
-// macOS 桌面端后端：本地 .live 文件读写、原生文件对话框、文件关联与沙箱静态服务
+// macOS 桌面端后端：本地 .live 文件读写、原生文件对话框、文件关联、沙箱静态服务与本地 MCP 服务
 // 宿主页面只通过 tiny.api.call 访问，权限由 tinyjs.json 的 api gate 控制
 
+import { fromBase64, toBase64 } from './base64.ts';
+import { getActiveDocument, getMcpInfo, initMcp, setActiveDocument, setMcpEnabled } from './mcp/runtime.ts';
+
 const ALLOWED_ORIGINS = ['http://127.0.0.1:5173', 'app://localhost'];
-const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 const DEV_SANDBOX_URL = 'http://127.0.0.1:5173/preview.html';
 
 const MIME: Record<string, string> = {
@@ -129,37 +131,6 @@ function isLivePath(path: unknown): path is string {
   return typeof path === 'string' && path.toLowerCase().endsWith('.live');
 }
 
-function toBase64(bytes: Uint8Array): string {
-  let out = '';
-  for (let i = 0; i < bytes.length; i += 3) {
-    const a = bytes[i];
-    const b = i + 1 < bytes.length ? bytes[i + 1] : 0;
-    const c = i + 2 < bytes.length ? bytes[i + 2] : 0;
-    out += B64[a >> 2] + B64[((a & 3) << 4) | (b >> 4)];
-    out += i + 1 < bytes.length ? B64[((b & 15) << 2) | (c >> 6)] : '=';
-    out += i + 2 < bytes.length ? B64[c & 63] : '=';
-  }
-  return out;
-}
-
-function fromBase64(text: string): Uint8Array {
-  const clean = String(text || '').replace(/\s/g, '');
-  const size = Math.floor(clean.length / 4) * 4;
-  const out = new Uint8Array(Math.max(0, (size / 4) * 3 - (clean[size - 2] === '=' ? 1 : 0) - (clean[size - 1] === '=' ? 1 : 0)));
-  let pos = 0;
-  for (let i = 0; i < size; i += 4) {
-    const a = B64.indexOf(clean[i]);
-    const b = B64.indexOf(clean[i + 1]);
-    const c = clean[i + 2] === '=' ? -1 : B64.indexOf(clean[i + 2]);
-    const d = clean[i + 3] === '=' ? -1 : B64.indexOf(clean[i + 3]);
-    if (a < 0 || b < 0) throw new Error('invalid base64');
-    if (pos < out.length) out[pos++] = (a << 2) | (b >> 4);
-    if (c >= 0 && pos < out.length) out[pos++] = ((b & 15) << 4) | (c >> 2);
-    if (d >= 0 && pos < out.length) out[pos++] = ((c & 3) << 6) | d;
-  }
-  return out;
-}
-
 function baseName(path: string): string {
   return path.split(/[\\/]/).pop() || 'untitled.live';
 }
@@ -241,6 +212,23 @@ async function ensureSandboxUrl(app: TinyApp): Promise<string> {
   sandboxUrl = `http://127.0.0.1:${server.port}/preview.html`;
   console.log(`[sandbox] static server: ${sandboxUrl} (${dir})`);
   return sandboxUrl;
+}
+
+const mcpHooks = async (app: TinyApp) => {
+  const info = await app.info().catch(() => null);
+  return {
+    openInStudio: (path: string) => onOpenFiles([path], app),
+    version: info?.version || '0.0.0'
+  };
+};
+
+// 应用启动后按用户开关拉起本地 MCP 服务（失败不影响主窗口使用）
+export async function init(app: TinyApp) {
+  try {
+    await initMcp(app, await mcpHooks(app));
+  } catch (error) {
+    console.error('[mcp] init failed', error);
+  }
 }
 
 // 双击 .live、拖到 Dock 图标、命令行传参都会进入这里
@@ -349,5 +337,33 @@ export const api: Record<string, TinyApiHandler> = {
     assertTrusted(meta);
     await writeHistory(app, scope, []);
     return true;
+  },
+
+  getMcpInfo: async (_params, _app: TinyApp, meta) => {
+    assertTrusted(meta);
+    return getMcpInfo();
+  },
+
+  setMcpEnabled: async ({ enabled }: { enabled?: boolean }, app: TinyApp, meta) => {
+    assertTrusted(meta);
+    if (typeof enabled !== 'boolean') throw new Error('invalid enabled flag');
+    return setMcpEnabled(enabled, app, await mcpHooks(app));
+  },
+
+  setActiveDocument: async (
+    { name, path, content }: { name?: string; path?: string | null; content?: string },
+    _app: TinyApp,
+    meta
+  ) => {
+    assertTrusted(meta);
+    if (content !== undefined && content !== null && typeof content !== 'string') {
+      throw new Error('invalid document content');
+    }
+    return setActiveDocument({ name, path, content });
+  },
+
+  getActiveDocument: async (_params, _app: TinyApp, meta) => {
+    assertTrusted(meta);
+    return getActiveDocument();
   }
 };

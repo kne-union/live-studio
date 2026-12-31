@@ -9,6 +9,7 @@ import { AppSettingsProvider, type SettingsState } from './app-settings';
 import { CHANNEL, isHostMessage, type SandboxMessage } from './protocol';
 import { installSiteFetchInterceptor } from './site-auth';
 import { createProxyHistoryStore } from './history-store';
+import './sandbox-clipboard';
 
 // 沙箱运行在 opaque origin（sandbox="allow-scripts"），先剥离 tinyjs 注入的桥接对象，
 // 这样用户预览代码既拿不到 window.tiny，也无法通过同源访问宿主。

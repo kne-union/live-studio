@@ -31,6 +31,7 @@ export type HostMessage =
   | { channel: typeof CHANNEL; type: 'history-response'; requestId: number; ok: boolean; result?: unknown; error?: string }
   | { channel: typeof CHANNEL; type: 'preview-content'; content: string }
   | { channel: typeof CHANNEL; type: 'saved'; content: string }
+  | { channel: typeof CHANNEL; type: 'clipboard-response'; requestId: number; ok: boolean; text?: string; error?: string }
   | ({ channel: typeof CHANNEL; type: 'settings' } & SettingsPayload);
 
 export type SandboxMessage =
@@ -46,10 +47,13 @@ export type SandboxMessage =
       scope: HistoryScope;
       id?: string;
       record?: HistoryRecord;
-    };
+    }
+  | { channel: typeof CHANNEL; type: 'clipboard-read'; requestId: number }
+  | { channel: typeof CHANNEL; type: 'clipboard-write'; requestId: number; text: string };
 
 const HISTORY_METHODS: HistoryMethod[] = ['list', 'get', 'append', 'remove', 'clear'];
 const MAX_HISTORY_PAYLOAD = 8 * 1024 * 1024;
+const MAX_CLIPBOARD_TEXT = 16 * 1024 * 1024;
 
 function isHistoryRecord(value: unknown): value is HistoryRecord {
   if (!value || typeof value !== 'object') return false;
@@ -72,6 +76,10 @@ export function isSandboxMessage(value: unknown): value is SandboxMessage {
   if (msg.type === 'value') return typeof msg.requestId === 'number' && typeof msg.content === 'string';
   if (msg.type === 'shortcut') return msg.action === 'save' || msg.action === 'finish';
   if (msg.type === 'dirty') return typeof msg.dirty === 'boolean';
+  if (msg.type === 'clipboard-read') return typeof msg.requestId === 'number';
+  if (msg.type === 'clipboard-write') {
+    return typeof msg.requestId === 'number' && typeof msg.text === 'string' && msg.text.length <= MAX_CLIPBOARD_TEXT;
+  }
   if (msg.type === 'history-request') {
     return typeof msg.requestId === 'number'
       && HISTORY_METHODS.includes(msg.method as HistoryMethod)
@@ -96,6 +104,12 @@ export function isHostMessage(value: unknown): value is HostMessage {
       && (msg.path === null || typeof msg.path === 'string');
   }
   if (msg.type === 'editor-mode') return typeof msg.editing === 'boolean';
+  if (msg.type === 'clipboard-response') {
+    return typeof msg.requestId === 'number'
+      && typeof msg.ok === 'boolean'
+      && (msg.text === undefined || typeof msg.text === 'string')
+      && (msg.error === undefined || typeof msg.error === 'string');
+  }
   if (msg.type === 'preview-content') return typeof msg.content === 'string';
   if (msg.type === 'saved') return typeof msg.content === 'string';
   if (msg.type === 'request-value') return typeof msg.requestId === 'number';

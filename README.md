@@ -12,7 +12,7 @@
 
 - **查看模式（默认）**：双击 `.live` 文件进入只读预览，按包内 manifest 渲染，支持内容滚动，不改动源文件
 - **编辑模式**：点顶栏「编辑」进入完整编辑器，可改源码、样式、props 与包内资源，实时编译预览；点「完成」自动回读最新内容再切回查看
-- 新建空包直接进入编辑模式
+- 新建包内置「Live Starter」起步模板（欢迎卡片：props、子组件、CSS 样式示例，并在卡片内与包内 `README.md` 介绍 `.live` 组件的能力（不涉及代码细节），文案随界面语言中英文切换，英文界面下默认文件名为 `Untitled.live`），创建后直接进入编辑模式
 
 ### 安全模式优先
 
@@ -93,18 +93,80 @@ tinyjs build        # 打包当前平台应用
 | 常规 | 默认运行模式（安全模式 / 可信模式）、界面语言（中文 / English）、主题色 |
 | 远程组件 | 表单式增删改；preset 默认项展示 LeapIn CDN 默认地址，可修改地址/恢复默认但不可删除；支持从剪贴板读取或粘贴 `remotes` JSON 批量导入 |
 | 工具库 libs | 内置 `lodash` / `dayjs` 开关；自定义库支持 npm 包名（经可配置 CDN 模板，默认 LeapIn，可选 jsDelivr / unpkg / esm.sh）或脚本 URL，添加时即加载并注册到 `preset.libs`，`.live` 内部可直接调用 |
+| MCP | 本地 MCP 服务开关、运行状态、端点与访问令牌、HTTP / WorkBuddy / Claude Code / stdio 客户端配置片段与添加步骤 |
+
+### 本地 MCP（AI Agent 接入）
+
+Live Studio 启动时会在 `127.0.0.1` 上启动一个本地 MCP 服务（Streamable HTTP，单端点 `POST /mcp`），默认从 `4319` 端口开始寻找空闲端口（最多尝试 20 个）。服务使用持久化在应用数据目录 `mcp.json` 中的 Bearer Token 鉴权，仅接受本机来源请求，浏览器页面（非本机 Origin）一律拒绝。本地 AI Agent 客户端可通过它生成、编辑、校验并打开 `.live` 组件包。
+
+「设置 → MCP」提供「启用本地 MCP 服务」开关：关闭后立即停止监听并持久化到 `mcp.json`（`enabled: false`），下次启动保持关闭；重新打开即恢复监听并复用原 Token。
+
+在「设置 → MCP」中可查看当前端点与令牌，并一键复制以下配置：
+
+```json
+{
+  "mcpServers": {
+    "live-studio": {
+      "url": "http://127.0.0.1:4319/mcp",
+      "headers": { "Authorization": "Bearer <token>" }
+    }
+  }
+}
+```
+
+**WorkBuddy** 可直接使用设置页复制的配置（写入 `~/.workbuddy/mcp.json`，或项目内 `.workbuddy/mcp.json`；也可在侧边栏 插件 → MCP 服务器 / 连接器 → 自定义 MCP 中粘贴，保存后点击「信任」启用）：
+
+```json
+{
+  "mcpServers": {
+    "live-studio": {
+      "type": "streamableHttp",
+      "url": "http://127.0.0.1:4319/mcp",
+      "headers": { "Authorization": "Bearer <token>" }
+    }
+  }
+}
+```
+
+Claude Code 也可直接执行设置页给出的 `claude mcp add --transport http ...` 命令；仅支持 stdio 的客户端（如 Claude Desktop）使用 stdio 桥接脚本：随应用打包的源文件为 `resources/live-studio-mcp.mjs`，启动时后端会把它复制到应用数据目录（macOS：`~/Library/Application Support/io.live.studio/live-studio-mcp.mjs`，Windows：`%APPDATA%\io.live.studio\live-studio-mcp.mjs`），设置页生成配置时直接填入该数据目录路径，安装后的用户无需手动准备脚本（需本机已安装 Node.js）。桥接脚本把 stdin 的 JSON-RPC 行转发到本机 HTTP 端点。
+
+设置页「MCP」栏目内提供「添加方法」步骤说明：
+
+1. 保持 Live Studio 打开（本地 MCP 服务随应用启动，可在设置页上方开关控制，关闭应用后停止）
+2. **WorkBuddy**：编辑 `~/.workbuddy/mcp.json`（或项目内 `.workbuddy/mcp.json`，Windows 为 `C:\Users\<用户名>\.workbuddy\mcp.json`），把「WorkBuddy」配置合并进 `mcpServers` 并保存；也可在侧边栏 插件 → MCP 服务器（连接器 → 自定义 MCP）中粘贴配置，保存后点击「信任」启用
+3. **Cursor**：编辑 `~/.cursor/mcp.json`（或项目内 `.cursor/mcp.json`），粘贴 HTTP 配置并保存，再到 Cursor 设置 → MCP 中确认 `live-studio` 已启用
+4. **Claude Code**：在终端运行设置页给出的 `claude mcp add --transport http ...` 命令，用 `claude mcp list` 确认连接
+5. **Claude Desktop**：编辑 `~/Library/Application Support/Claude/claude_desktop_config.json`（macOS）或 `%APPDATA%\Claude\claude_desktop_config.json`（Windows），粘贴 stdio 配置并重启
+6. **其他客户端**：添加 Streamable HTTP MCP 服务器（端点 + 请求头 `Authorization: Bearer <token>`）
+7. 连接成功后让 AI 调用 `live_get_guide` 获取 `.live` 包编写指南即可开始生成组件
+
+可用工具：
+
+| 工具 | 作用 |
+| --- | --- |
+| `live_get_guide` | 获取 `.live` 包编写指南（manifest 字段、JSX 规范、层隔离、remotes、示例与常见校验错误） |
+| `live_list_packages` | 列出指定目录（默认当前文档目录或应用数据目录）下的 `.live` 包 |
+| `live_read_package` | 解码读取包内容：manifest、文本文件、二进制资源（默认 data URL，可只列路径与 MIME）与校验结果 |
+| `live_create_package` | 由文件映射创建新包，可省略 manifest 自动补全入口与名称；校验失败不写盘 |
+| `live_update_package` | 局部更新已有包：覆盖/删除文件、合并 manifest 顶层字段；校验失败不改文件 |
+| `live_validate_package` | 校验指定路径或直接传入的 manifest + files，不写文件 |
+| `live_open_in_studio` | 在 Live Studio 窗口中打开指定 `.live` 包 |
+| `live_get_active_document` | 读取 Studio 当前打开/编辑中的文档（编辑过程中防抖同步） |
 
 ## 架构与关键文件
 
 | 文件 | 职责 |
 | --- | --- |
-| `backend/main.ts` | 本地 `.live` 文件读写、文件对话框、冷/热启动文件关联、历史记录 5 个本机 API、沙箱只读静态服务 |
+| `backend/main.ts` | 本地 `.live` 文件读写、文件对话框、冷/热启动文件关联、历史记录 5 个本机 API、沙箱只读静态服务、启动本地 MCP 与活动文档同步 API |
+| `backend/mcp/` | 本地 MCP 实现：JSON-RPC / Streamable HTTP 服务、8 个工具、`.live` 包编解码与校验（与 `@kne/live-package` 规范对齐）、编写指南 |
+| `resources/live-studio-mcp.mjs` | stdio → HTTP 桥接脚本源文件，启动时复制到应用数据目录供仅支持 stdio 的 MCP 客户端使用 |
 | `tinyjs.json` | tinyjs 窗口外观、API 白名单、`.live` 文件关联声明 |
 | `src/App.tsx` / `App.css` | macOS 27 统一顶栏、查看/编辑会话同步、文件操作 |
 | `src/preview.tsx` / `preview.html` / `src/protocol.ts` | 安全模式隔离页与白名单 `postMessage` 协议 |
 | `src/history-store.ts` | 编辑器 `history` 接口适配，scope 按 `.live` 文件路径重映射，安全模式代理 |
 | `src/app-settings.tsx` | 最外层 `PureGlobal`、语言/主题色同步、preset remotes / libs 注入 |
-| `src/settings-page.tsx` / `.css` | 设置页表单、剪贴板 JSON 导入、CDN 模板与脚本加载状态 |
+| `src/starter-package.ts` | 新建文件的起步模板（`StarterCard`：入口 JSX、`Chip` 子组件、`src/styles/index.css`、props 定义、`README.md` 功能说明） |
+| `src/settings-page.tsx` / `.css` | 设置页表单、剪贴板 JSON 导入、CDN 模板与脚本加载状态、MCP 配置页 |
 | `src/i18n.ts` | 各 `@kne/*` 包语言包加载与缺失文案补齐 |
 | `assets/icon.png` / `assets/live-file.icns` | 应用图标与 `.live` 文件关联图标（石墨电光闪电） |
 | `scripts/apply-file-icon.sh` | 构建后为 macOS `.app` 注入 `CFBundleTypeIconFile` 并重新 ad-hoc 签名 |
