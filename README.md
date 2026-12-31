@@ -4,6 +4,16 @@ English | [简体中文](./README.zh-CN.md)
 
 A desktop preview and editing tool for `.live` component packages. Double-click to view a Live component like an image, and enter edit mode when you need to make changes; all compilation, rendering, and file I/O happen locally.
 
+## Screenshots
+
+| View mode | Edit mode |
+| --- | --- |
+| ![View mode](./docs/screenshots/main-en.png) | ![Edit mode](./docs/screenshots/edit-en.png) |
+
+| Export menu | Local MCP settings |
+| --- | --- |
+| ![Export menu](./docs/screenshots/export-en.png) | ![Local MCP settings](./docs/screenshots/mcp-en.png) |
+
 ## Highlights
 
 ### `.live` as a first-class citizen
@@ -60,7 +70,13 @@ curl -fsSL https://raw.githubusercontent.com/kne-union/live-studio/master/instal
 
 Optional environment variables: `LIVE_STUDIO_VERSION=0.1.4` to pin a version, `INSTALL_DIR=~/Applications` to set the install directory, `LIVE_STUDIO_NO_OPEN=1` to skip auto-opening after install.
 
-If you download `Live-Studio-<version>-macos-<arch>.zip` manually, the first launch requires "Right-click → Open", or run `xattr -dr com.apple.quarantine "/Applications/Live Studio.app"`. The current build is ad-hoc signed and not notarized by Apple.
+Or download the installer manually:
+
+| Platform | Artifact | How to run | System dependency |
+| --- | --- | --- | --- |
+| macOS (Apple Silicon) | [`Live-Studio-<version>-macos-arm64.zip`](https://github.com/kne-union/live-studio/releases/latest) | Unzip and drag `Live Studio.app` into Applications | None (system WebKit) |
+
+Download `Live-Studio-<version>-macos-arm64.zip` for the matching version from [Releases](https://github.com/kne-union/live-studio/releases); if downloaded manually, the first launch requires "Right-click → Open", or run `xattr -dr com.apple.quarantine "/Applications/Live Studio.app"`. The current build is ad-hoc signed and not notarized by Apple.
 
 ### Windows / Linux
 
@@ -82,13 +98,35 @@ tinyjs build        # package the app for the current platform
 
 ## Usage
 
+### Quick start
+
+1. **Create or open a `.live` file** — click "New" in the top bar to create a Live Starter package (or "Open .live", or double-click a `.live` file). New packages open in edit mode.
+2. **Preview** — click "Done" to return to view mode. The component is centered horizontally and vertically in the window, and scrolls when it is larger than the window.
+3. **Edit** — click "Edit" to open the full editor: the package file tree on the left and Editor / Split / Preview tabs on the right with live compilation; save with `⌘S` / `Ctrl+S`, finish with `⌘↵` / `Ctrl+Enter`.
+4. **Export** — open the "Export" menu in the top bar and choose HTML / PDF / PNG; PNG width and height are optional (leave empty for the actual content size).
+5. **Configure** — open Settings (gear icon) to change the default run mode, UI language and theme color, manage remote components and tool libraries, and control the local MCP server.
+6. **Connect an AI agent** — in Settings → MCP, copy the configuration for WorkBuddy / Cursor / Claude Code, then ask the agent to call `live_get_guide` and describe the component you want.
+
+![View mode](./docs/screenshots/main-en.png)
+
 ### Open and save
 
 - Double-clicking a `.live` file opens it in view mode; you can also choose a file via "Open" in the top bar
 - "Edit" enters edit mode, "Done" returns to view mode; "Save" overwrites the current file, "Save As" exports a new package
 - Edit history is stored per file path under `~/Library/Application Support/io.live.studio/history/` (up to 50 entries / 8 MB per file) and restored when the same file is reopened
 
+### Edit mode
+
+![Edit mode](./docs/screenshots/edit-en.png)
+
+- The left sidebar lists the package files: `manifest.json`, entry and sub-component JSX, style files and `README.md`; click a file to open it in the editor.
+- The right side switches between **Editor** (code only), **Split** (code + live preview, default) and **Preview** (rendered result only); edits compile and refresh the preview automatically.
+- **Save** writes back to the current `.live` file, **Save As** creates a new package, and **Done** reads back the latest content and returns to view mode.
+- The editor toolbar provides undo / redo and history snapshots; the same file's edit history is restored when it is reopened.
+
 ### Export
+
+![Export menu](./docs/screenshots/export-en.png)
 
 Both view mode and edit mode provide an "Export" menu in the top bar to export the current component rendering as:
 
@@ -100,14 +138,18 @@ HTML and PDF always output at the actual content width/height under the current 
 
 ### Settings
 
+![Settings](./docs/screenshots/settings-en.png)
+
 | Group | Contents |
 | --- | --- |
-| General | Default run mode (Security / Trusted), UI language (中文 / English), theme color |
+| General | Default run mode (Security / Trusted), UI language (中文 / English; follows the system language on first launch and defaults to English when the system language is unavailable or unsupported), theme color |
 | Remote components | Form-based add/edit/delete; the preset default entry shows the LeapIn CDN default address and can be edited/restored but not deleted; supports batch import of `remotes` JSON from the clipboard |
 | Tool libraries | Built-in `lodash` / `dayjs` toggles; custom libraries accept an npm package name (via a configurable CDN template, LeapIn by default, with jsDelivr / unpkg / esm.sh options) or a script URL, loaded and registered into `preset.libs` immediately on add, callable directly inside `.live` |
 | MCP | Local MCP service toggle, running status, endpoint and access token, HTTP / WorkBuddy / Claude Code / stdio client configuration snippets and setup steps |
 
 ### Local MCP (AI agent access)
+
+![Local MCP settings](./docs/screenshots/mcp-en.png)
 
 On startup, Live Studio launches a local MCP service on `127.0.0.1` (Streamable HTTP, single endpoint `POST /mcp`), starting from port `4319` and looking for a free port (up to 20 attempts). The service authenticates with a Bearer Token persisted in `mcp.json` in the app data directory, accepts only local-origin requests, and rejects browser pages (non-local Origin). Local AI agent clients can use it to generate, edit, validate, and open `.live` component packages.
 

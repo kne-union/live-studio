@@ -4,6 +4,16 @@
 
 面向 `.live` 组件包的桌面预览与编辑工具。像打开图片一样双击查看一个 Live 组件，需要改的时候再进入编辑模式；所有编译、渲染和文件读写都在本机完成。
 
+## 软件截图
+
+| 查看模式 | 编辑模式 |
+| --- | --- |
+| ![查看模式](./docs/screenshots/main-zh.png) | ![编辑模式](./docs/screenshots/edit-zh.png) |
+
+| 导出菜单 | 本地 MCP 设置 |
+| --- | --- |
+| ![导出菜单](./docs/screenshots/export-zh.png) | ![本地 MCP 设置](./docs/screenshots/mcp-zh.png) |
+
 ## 核心亮点
 
 ### 以 `.live` 为一等公民
@@ -60,7 +70,13 @@ curl -fsSL https://raw.githubusercontent.com/kne-union/live-studio/master/instal
 
 可选环境变量：`LIVE_STUDIO_VERSION=0.1.4` 指定版本、`INSTALL_DIR=~/Applications` 指定安装目录、`LIVE_STUDIO_NO_OPEN=1` 安装后不自动打开。
 
-手动下载 `Live-Studio-<版本>-macos-<架构>.zip` 后，首次打开需「右键 → 打开」，或执行 `xattr -dr com.apple.quarantine "/Applications/Live Studio.app"`。当前构建为 ad-hoc 签名、未做 Apple 公证。
+也可以手动下载安装包：
+
+| 平台 | 产物 | 运行方式 | 系统依赖 |
+| --- | --- | --- | --- |
+| macOS（Apple Silicon） | [`Live-Studio-<版本>-macos-arm64.zip`](https://github.com/kne-union/live-studio/releases/latest) | 解压后将 `Live Studio.app` 拖入「应用程序」 | 无（系统自带 WebKit） |
+
+从 [Releases](https://github.com/kne-union/live-studio/releases) 下载对应版本的 `Live-Studio-<版本>-macos-arm64.zip`；手动下载后首次打开需「右键 → 打开」，或执行 `xattr -dr com.apple.quarantine "/Applications/Live Studio.app"`。当前构建为 ad-hoc 签名、未做 Apple 公证。
 
 ### Windows / Linux
 
@@ -82,13 +98,35 @@ tinyjs build        # 打包当前平台应用
 
 ## 使用指南
 
+### 快速开始
+
+1. **新建或打开 `.live` 文件**：点顶栏「新建」生成 Live Starter 起步模板（也可以点「打开 .live」或直接双击 `.live` 文件），新建后直接进入编辑模式
+2. **预览**：点「完成」回到查看模式，组件会在窗口内水平、垂直居中显示，超出窗口时自动滚动
+3. **编辑**：点顶栏「编辑」进入完整编辑器——左侧是包内文件树，右侧可切换「编辑 / 分屏 / 预览」并实时编译；`⌘S` / `Ctrl+S` 保存，`⌘↵` / `Ctrl+Enter` 保存并退出编辑
+4. **导出**：打开顶栏「导出」菜单选择 HTML / PDF / PNG；PNG 的宽度、高度可留空（默认按内容实际尺寸）
+5. **配置**：点右上角齿轮进入设置，可修改默认运行模式、界面语言与主题色，管理远程组件、工具库，以及控制本地 MCP 服务
+6. **接入 AI Agent**：在「设置 → MCP」复制 WorkBuddy / Cursor / Claude Code 配置，然后让 AI 调用 `live_get_guide` 并描述你想生成的组件
+
+![查看模式](./docs/screenshots/main-zh.png)
+
 ### 打开与保存
 
 - 双击 `.live` 文件直接以查看模式打开；也可通过顶栏「打开」选择文件
 - 顶栏「编辑」进入编辑模式，「完成」回到查看模式；「保存」覆盖当前文件，「另存为」导出新包
 - 编辑历史按当前文件路径保存在本机 `~/Library/Application Support/io.live.studio/history/`（每文件最多 50 条 / 8 MB），重新打开同一文件可恢复
 
+### 编辑模式
+
+![编辑模式](./docs/screenshots/edit-zh.png)
+
+- 左侧边栏列出包内文件：`manifest.json`、入口与子组件 JSX、样式文件与 `README.md`，点击即可在编辑器中打开
+- 右侧可在**编辑**（仅代码）、**分屏**（代码 + 实时预览，默认）与**预览**（仅渲染结果）之间切换，修改后自动编译刷新
+- **保存**写回当前 `.live` 文件，**另存为**生成新包，**完成**回读最新内容并回到查看模式
+- 编辑器工具栏提供撤销 / 重做与历史快照，重新打开同一文件可恢复之前的编辑历史
+
 ### 导出
+
+![导出菜单](./docs/screenshots/export-zh.png)
 
 查看模式与编辑模式顶栏都提供「导出」菜单，可把当前组件渲染结果导出为：
 
@@ -100,14 +138,18 @@ HTML 与 PDF 始终按当前窗口布局下内容的实际宽高输出；只有 
 
 ### 设置页
 
+![设置页](./docs/screenshots/settings-zh.png)
+
 | 分组 | 内容 |
 | --- | --- |
-| 常规 | 默认运行模式（安全模式 / 可信模式）、界面语言（中文 / English）、主题色 |
+| 常规 | 默认运行模式（安全模式 / 可信模式）、界面语言（中文 / English；首次启动跟随系统语言，获取不到或不支持时默认英文）、主题色 |
 | 远程组件 | 表单式增删改；preset 默认项展示 LeapIn CDN 默认地址，可修改地址/恢复默认但不可删除；支持从剪贴板读取或粘贴 `remotes` JSON 批量导入 |
 | 工具库 libs | 内置 `lodash` / `dayjs` 开关；自定义库支持 npm 包名（经可配置 CDN 模板，默认 LeapIn，可选 jsDelivr / unpkg / esm.sh）或脚本 URL，添加时即加载并注册到 `preset.libs`，`.live` 内部可直接调用 |
 | MCP | 本地 MCP 服务开关、运行状态、端点与访问令牌、HTTP / WorkBuddy / Claude Code / stdio 客户端配置片段与添加步骤 |
 
 ### 本地 MCP（AI Agent 接入）
+
+![本地 MCP 设置](./docs/screenshots/mcp-zh.png)
 
 Live Studio 启动时会在 `127.0.0.1` 上启动一个本地 MCP 服务（Streamable HTTP，单端点 `POST /mcp`），默认从 `4319` 端口开始寻找空闲端口（最多尝试 20 个）。服务使用持久化在应用数据目录 `mcp.json` 中的 Bearer Token 鉴权，仅接受本机来源请求，浏览器页面（非本机 Origin）一律拒绝。本地 AI Agent 客户端可通过它生成、编辑、校验并打开 `.live` 组件包。
 
