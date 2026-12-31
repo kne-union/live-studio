@@ -14,7 +14,7 @@ const MCP_BRIDGE_FILE = 'live-studio-mcp.mjs';
 const ACTIVE_DOCUMENT_FILE = 'active-document.json';
 const AUTOSTART_LABEL = 'io.live.studio.mcp';
 const MAX_ACTIVE_DOCUMENT_LENGTH = 16 * 1024 * 1024;
-const SERVICE_READY_TIMEOUT = 4000;
+const SERVICE_READY_TIMEOUT = 25000;
 
 export interface McpInfo {
   running: boolean;
@@ -95,7 +95,18 @@ const currentUid = async (): Promise<string> => {
 
 // macOS：后台 MCP 服务交给 launchd（LaunchAgent）启动，而不是作为 Live Studio 的子进程 spawn。
 // 否则应用退出后子进程仍在运行，macOS 会一直把应用当作“有子进程存活”而保留 Dock 栏图标。
-const launchAgentDarwin = async (plistPath: string, action: 'start' | 'stop'): Promise<boolean> => {
+const isLaunchAgentLoaded = async (): Promise<boolean> => {
+  const uid = await currentUid();
+  if (!uid) return false;
+  const result = await runCommand(['/bin/launchctl', 'print', `gui/${uid}/${AUTOSTART_LABEL}`], 1500);
+  return result.code === 0;
+};
+
+const launchAgentDarwin = async (
+  plistPath: string,
+  action: 'start' | 'stop',
+  options: { reload?: boolean } = {}
+): Promise<boolean> => {
   if (!plistPath) return false;
   const uid = await currentUid();
   if (!uid) return false;
@@ -105,8 +116,22 @@ const launchAgentDarwin = async (plistPath: string, action: 'start' | 'stop'): P
     const result = await runCommand(['/bin/launchctl', 'bootout', service]);
     return result.code === 0;
   }
-  // 先卸载旧注册，确保 launchd 读取最新 plist 并重新启动
-  await runCommand(['/bin/launchctl', 'bootout', service]);
+  const loaded = await isLaunchAgentLoaded();
+  // 任务已加载且 plist 未变化：直接重启进程即可，避免 bootout + bootstrap 触发 launchd 的重启节流延迟
+  if (loaded && !options.reload) {
+    const kickstart = await runCommand(['/bin/launchctl', 'kickstart', '-k', service]);
+    if (kickstart.code === 0) return true;
+  }
+  if (loaded) {
+    // 先卸载旧注册，确保 launchd 读取最新 plist 并重新启动
+    await runCommand(['/bin/launchctl', 'bootout', service]);
+    // 等旧任务真正卸载并释放端口，避免新进程启动时 4319 仍被占用而漂移到其他端口
+    const unloadDeadline = Date.now() + 2500;
+    while (Date.now() < unloadDeadline) {
+      if (!(await isLaunchAgentLoaded())) break;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+  }
   const bootstrap = await runCommand(['/bin/launchctl', 'bootstrap', domain, plistPath]);
   if (bootstrap.code === 0) return true;
   const kickstart = await runCommand(['/bin/launchctl', 'kickstart', '-k', service]);
@@ -224,15 +249,80 @@ const ensureBridgePath = async (app: TinyApp): Promise<string> => {
   return resourcesDir ? `${resourcesDir}/${MCP_BRIDGE_FILE}` : '';
 };
 
-const findNodePath = async (): Promise<string> => {
+const compareNodeVersions = (a: string, b: string): number => {
+  const parse = (value: string) => value.replace(/^v/i, '').split(/[^0-9]+/).filter(Boolean).map(Number);
+  const left = parse(a);
+  const right = parse(b);
+  for (let i = 0; i < Math.max(left.length, right.length); i += 1) {
+    const diff = (left[i] || 0) - (right[i] || 0);
+    if (diff) return diff;
+  }
+  return 0;
+};
+
+// 从 Finder / Dock 启动的安装版应用 PATH 很精简（通常只有 /usr/bin:/bin:/usr/sbin:/sbin），
+// 因此除 PATH 外还需扫描 Homebrew、nvm、fnm、volta、官方安装包等常见 Node.js 安装位置
+export const findNodePath = async (): Promise<string> => {
   const env = envOf();
   const isWindows = env.OS === 'Windows_NT';
+  const home = env.HOME || env.USERPROFILE || tjs.homeDir || '';
   const pathValue = env.PATH || env.Path || '';
-  const dirs = pathValue.split(isWindows ? ';' : ':').filter(Boolean);
+  const dirs: string[] = pathValue.split(isWindows ? ';' : ':').filter(Boolean);
+  const addDir = (dir?: string) => {
+    if (dir) dirs.push(dir);
+  };
+  if (isWindows) {
+    const appData = env.APPDATA || (home ? `${home}/AppData/Roaming` : '');
+    const localAppData = env.LOCALAPPDATA || (home ? `${home}/AppData/Local` : '');
+    addDir(`${env.ProgramFiles || 'C:/Program Files'}/nodejs`);
+    addDir(`${env['ProgramFiles(x86)'] || 'C:/Program Files (x86)'}/nodejs`);
+    addDir(localAppData ? `${localAppData}/Programs/nodejs` : '');
+    addDir(`${appData}/nvm/current`);
+    addDir(env.NVM_SYMLINK);
+    addDir(home ? `${home}/.volta/bin` : '');
+    addDir(home ? `${home}/scoop/shims` : '');
+  } else {
+    addDir('/opt/homebrew/bin');
+    addDir('/usr/local/bin');
+    addDir('/opt/local/bin');
+    addDir('/usr/bin');
+    if (home) {
+      addDir(`${home}/.volta/bin`);
+      addDir(`${home}/.local/bin`);
+      addDir(`${home}/.asdf/shims`);
+      addDir(`${home}/.fnm/current/bin`);
+      addDir(`${home}/.local/share/fnm/aliases/default/bin`);
+      // nvm 目录下按版本号取最新安装的 Node.js
+      const nvmDir = env.NVM_DIR || `${home}/.nvm`;
+      try {
+        const handle = await tjs.readDir(`${nvmDir}/versions/node`);
+        const versions: string[] = [];
+        try {
+          for await (const entry of handle) {
+            if (entry.isDirectory && /^v\d+/i.test(entry.name)) versions.push(entry.name);
+          }
+        } finally {
+          try {
+            await handle.close();
+          } catch {
+            // 目录句柄已关闭时忽略
+          }
+        }
+        versions.sort((a, b) => compareNodeVersions(b, a));
+        if (versions[0]) addDir(`${nvmDir}/versions/node/${versions[0]}/bin`);
+      } catch {
+        // 未安装 nvm
+      }
+    }
+  }
   const names = isWindows ? ['node.exe', 'node.cmd'] : ['node'];
+  const seen = new Set<string>();
   for (const dir of dirs) {
+    const normalized = dir.replace(/[\\/]+$/, '');
+    if (!normalized || seen.has(normalized)) continue;
+    seen.add(normalized);
     for (const name of names) {
-      const candidate = `${dir.replace(/[\\/]+$/, '')}/${name}`;
+      const candidate = `${normalized}/${name}`;
       try {
         const stat = await tjs.stat(candidate);
         if (stat.isFile) return candidate;
@@ -314,11 +404,22 @@ const checkAutostart = async (app: TinyApp): Promise<boolean> => {
   }
 };
 
-const writeAutostart = async (app: TinyApp, nodePath: string, bridgePath: string): Promise<boolean> => {
+const writeAutostart = async (
+  app: TinyApp,
+  nodePath: string,
+  bridgePath: string
+): Promise<{ autostart: boolean; changed: boolean }> => {
   const { dataDir, home } = await getPaths(app);
   const file = await autostartFile(app);
-  if (!file || !home) return false;
+  if (!file || !home) return { autostart: false, changed: false };
   const platform = detectPlatform(dataDir);
+  const readPrevious = async (): Promise<string> => {
+    try {
+      return new TextDecoder().decode(await tjs.readFile(file));
+    } catch {
+      return '';
+    }
+  };
   try {
     if (platform === 'darwin') {
       await tjs.makeDir(file.slice(0, file.lastIndexOf('/')), { recursive: true });
@@ -337,6 +438,13 @@ const writeAutostart = async (app: TinyApp, nodePath: string, bridgePath: string
   </array>
   <key>RunAtLoad</key>
   <true/>
+  <key>ThrottleInterval</key>
+  <integer>1</integer>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
   <key>ProcessType</key>
   <string>Background</string>
   <key>StandardOutPath</key>
@@ -346,14 +454,15 @@ const writeAutostart = async (app: TinyApp, nodePath: string, bridgePath: string
 </dict>
 </plist>
 `;
-      await tjs.writeFile(file, plist);
-      return true;
+      const changed = (await readPrevious()) !== plist;
+      if (changed) await tjs.writeFile(file, plist);
+      return { autostart: true, changed };
     }
     if (platform === 'win32') {
       await tjs.makeDir(file.slice(0, file.lastIndexOf('/')), { recursive: true });
       const vbs = `Set sh = CreateObject("WScript.Shell")\r\nsh.Run """${nodePath}"" ""${bridgePath}"" --http", 0, False\r\n`;
       await tjs.writeFile(file, vbs);
-      return true;
+      return { autostart: true, changed: true };
     }
     await tjs.makeDir(file.slice(0, file.lastIndexOf('/')), { recursive: true });
     const desktop = `[Desktop Entry]
@@ -365,10 +474,10 @@ Terminal=false
 X-GNOME-Autostart-enabled=true
 `;
     await tjs.writeFile(file, desktop);
-    return true;
+    return { autostart: true, changed: true };
   } catch (error) {
     console.error('[mcp] write autostart failed:', errorMessage(error));
-    return false;
+    return { autostart: false, changed: false };
   }
 };
 
@@ -410,9 +519,12 @@ const startStandalone = async (app: TinyApp, token: string): Promise<McpInfo | n
   const bridgePath = await ensureBridgePath(app);
   if (!bridgePath) return null;
   const nodePath = await findNodePath();
-  if (!nodePath) return null;
+  if (!nodePath) {
+    console.error('[mcp] Node.js not found; falling back to in-app server (MCP will stop when the app quits)');
+    return null;
+  }
 
-  const autostart = await writeAutostart(app, nodePath, bridgePath);
+  const { autostart, changed: autostartChanged } = await writeAutostart(app, nodePath, bridgePath);
 
   // 已有实例在运行（例如上次启动的独立服务）时直接复用
   const existing = await readConfigJson(app);
@@ -432,11 +544,19 @@ const startStandalone = async (app: TinyApp, token: string): Promise<McpInfo | n
     return { ...info };
   }
 
+  // 清理上次遗留的端点信息：避免等待新服务时探测到即将退出的旧进程，导致记录到错误端口
+  await writeConfig(
+    app,
+    { running: false, enabled: true, url: '', token, port: null, bridgePath },
+    { pid: null }
+  );
+
   const { dataDir } = await getPaths(app);
+  const platform = detectPlatform(dataDir);
   let launched = false;
-  if (detectPlatform(dataDir) === 'darwin') {
+  if (platform === 'darwin') {
     const plist = await autostartFile(app);
-    launched = plist ? await launchAgentDarwin(plist, 'start') : false;
+    launched = plist ? await launchAgentDarwin(plist, 'start', { reload: autostartChanged }) : false;
     if (!launched) {
       console.error('[mcp] launchd start unavailable, falling back to child process');
     }
@@ -444,8 +564,36 @@ const startStandalone = async (app: TinyApp, token: string): Promise<McpInfo | n
   if (!launched) {
     await spawnStandalone(app, nodePath, bridgePath);
   }
-  const ready = await waitForEndpoint(app, SERVICE_READY_TIMEOUT);
-  if (!ready) return null;
+  let ready: { url: string; port: number | null; token: string } | null = null;
+  if (platform === 'darwin' && launched) {
+    ready = await waitForEndpoint(app, 1500);
+    if (!ready && (await isLaunchAgentLoaded())) {
+      // launchd 对刚卸载 / 重新加载的任务有启动节流延迟：主动 kickstart 立即拉起后台服务
+      const uid = await currentUid();
+      if (uid) await runCommand(['/bin/launchctl', 'kickstart', '-k', `gui/${uid}/${AUTOSTART_LABEL}`]);
+      ready = await waitForEndpoint(app, SERVICE_READY_TIMEOUT);
+    }
+  } else {
+    ready = await waitForEndpoint(app, SERVICE_READY_TIMEOUT);
+  }
+  if (!ready) {
+    // launchd 任务仍在启动中（例如首次加载较慢）：不要回退应用内服务抢占 4319，避免与后台服务端口错位
+    if (platform === 'darwin' && (launched || (await isLaunchAgentLoaded()))) {
+      currentInfo = {
+        running: false,
+        enabled: true,
+        url: '',
+        token,
+        port: null,
+        bridgePath,
+        standalone: true,
+        autostart,
+        error: 'MCP background service is starting'
+      };
+      return { ...currentInfo };
+    }
+    return null;
+  }
 
   const info: McpInfo = {
     running: true,
@@ -569,7 +717,7 @@ const doStart = async (app: TinyApp, hooks: McpHooks): Promise<McpInfo> => {
     autostart: false
   };
   console.log(`[mcp] local MCP server listening on ${currentInfo.url} (in-app)`);
-  await writeConfig(app, currentInfo);
+  await writeConfig(app, currentInfo, { pid: tjs.pid });
   return { ...currentInfo };
 };
 
@@ -618,7 +766,7 @@ export const stopMcp = async (app: TinyApp): Promise<McpInfo> => {
       if (!(await probeEndpoint(rawUrl, rawToken, 300))) break;
       await new Promise(resolve => setTimeout(resolve, 200));
     }
-    if (rawPid && (await probeEndpoint(rawUrl, rawToken, 300))) {
+    if (rawPid && rawPid !== tjs.pid && (await probeEndpoint(rawUrl, rawToken, 300))) {
       try {
         tjs.kill(rawPid, 'SIGTERM');
       } catch {
@@ -671,6 +819,12 @@ export const initMcp = async (app: TinyApp, hooks: McpHooks): Promise<McpInfo> =
   const existing = await readConfigJson(app);
   const existingUrl = typeof existing.url === 'string' ? existing.url : '';
   if (existingUrl && existing.enabled !== false && (await probeEndpoint(existingUrl, typeof existing.token === 'string' ? existing.token : config.token, 500))) {
+    // 复用已运行的独立服务时不再重启它，但确保开机自启动文件存在（例如被手动删除后）
+    let autostart = await checkAutostart(app);
+    if (!autostart && bridgePath) {
+      const nodePath = await findNodePath();
+      if (nodePath) autostart = (await writeAutostart(app, nodePath, bridgePath)).autostart;
+    }
     currentInfo = {
       running: true,
       enabled: true,
@@ -679,7 +833,7 @@ export const initMcp = async (app: TinyApp, hooks: McpHooks): Promise<McpInfo> =
       port: typeof existing.port === 'number' ? existing.port : null,
       bridgePath: bridgePath || undefined,
       standalone: true,
-      autostart: await checkAutostart(app)
+      autostart
     };
     return { ...currentInfo };
   }
@@ -692,6 +846,27 @@ export const initMcp = async (app: TinyApp, hooks: McpHooks): Promise<McpInfo> =
 };
 
 export const getMcpInfo = (): McpInfo => ({ ...currentInfo });
+
+// 后台服务可能在应用启动后才就绪（例如 launchd 延迟拉起）：查询状态时顺带探测一次并更新
+export const refreshMcpInfo = async (app: TinyApp): Promise<McpInfo> => {
+  if (currentInfo.running && currentInfo.url) return { ...currentInfo };
+  const config = await readConfigJson(app);
+  const url = typeof config.url === 'string' ? config.url : '';
+  if (!url || config.enabled === false) return { ...currentInfo };
+  const token = typeof config.token === 'string' && config.token ? config.token : currentInfo.token;
+  if (!(await probeEndpoint(url, token, 500))) return { ...currentInfo };
+  currentInfo = {
+    ...currentInfo,
+    running: true,
+    enabled: true,
+    url,
+    token,
+    port: typeof config.port === 'number' ? config.port : null,
+    standalone: true,
+    error: undefined
+  };
+  return { ...currentInfo };
+};
 
 const persistActiveDocument = (app: TinyApp | undefined, doc: ActiveDocument | null): void => {
   if (!app) return;

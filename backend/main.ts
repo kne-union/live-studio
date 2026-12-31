@@ -2,7 +2,7 @@
 // 宿主页面只通过 tiny.api.call 访问，权限由 tinyjs.json 的 api gate 控制
 
 import { fromBase64, toBase64 } from './base64.ts';
-import { clearActiveDocumentFile, getActiveDocument, getMcpInfo, initMcp, setActiveDocument, setMcpEnabled } from './mcp/runtime.ts';
+import { clearActiveDocumentFile, getActiveDocument, initMcp, refreshMcpInfo, setActiveDocument, setMcpEnabled } from './mcp/runtime.ts';
 
 const ALLOWED_ORIGINS = ['http://127.0.0.1:5173', 'app://localhost'];
 const DEV_SANDBOX_URL = 'http://127.0.0.1:5173/preview.html';
@@ -361,9 +361,9 @@ export const api: Record<string, TinyApiHandler> = {
     return true;
   },
 
-  getMcpInfo: async (_params, _app: TinyApp, meta) => {
+  getMcpInfo: async (_params, app: TinyApp, meta) => {
     assertTrusted(meta);
-    return getMcpInfo();
+    return refreshMcpInfo(app);
   },
 
   setMcpEnabled: async ({ enabled }: { enabled?: boolean }, app: TinyApp, meta) => {
