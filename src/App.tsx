@@ -21,6 +21,7 @@ import SettingsPage, { type SettingsPageHandle } from './settings-page';
 import { CHANNEL, isSandboxMessage, type HostMessage, type SettingsPayload } from './protocol';
 import { createNativeHistoryStore } from './history-store';
 import { installSiteFetchInterceptor } from './site-auth';
+import { readNativeClipboardText, writeNativeClipboardText } from './clipboard-bridge';
 import './App.css';
 
 const PREFIX = 'LIVEPKG1:';
@@ -547,6 +548,16 @@ export default function App() {
       } else if (msg.type === 'shortcut') {
         if (msg.action === 'save') void handleSave(false);
         else void handleFinish();
+      } else if (msg.type === 'clipboard-read') {
+        void readNativeClipboardText().then(
+          text => post({ channel: CHANNEL, type: 'clipboard-response', requestId: msg.requestId, ok: true, text }),
+          err => post({ channel: CHANNEL, type: 'clipboard-response', requestId: msg.requestId, ok: false, error: String(err) }),
+        );
+      } else if (msg.type === 'clipboard-write') {
+        void writeNativeClipboardText(msg.text).then(
+          () => post({ channel: CHANNEL, type: 'clipboard-response', requestId: msg.requestId, ok: true }),
+          err => post({ channel: CHANNEL, type: 'clipboard-response', requestId: msg.requestId, ok: false, error: String(err) }),
+        );
       } else if (msg.type === 'history-request') {
         const run = async () => {
           switch (msg.method) {
