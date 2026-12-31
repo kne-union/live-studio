@@ -48,6 +48,74 @@ const errorMessage = (error: unknown): string => (error instanceof Error ? error
 
 const envOf = (): Record<string, string | undefined> => (tjs.env || {}) as Record<string, string | undefined>;
 
+// 执行系统命令并等待退出（用于 macOS 通过 launchctl 托管后台服务）
+const runCommand = async (args: string[], timeout = 5000): Promise<{ code: number; output: string }> => {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const child = tjs.spawn(args, { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
+    const finished = (async () => {
+      const [status, out, err] = await Promise.all([
+        child.wait(),
+        child.stdout ? child.stdout.text() : Promise.resolve(''),
+        child.stderr ? child.stderr.text() : Promise.resolve('')
+      ]);
+      return { code: status.exit_status, output: `${out}${err}`.trim() };
+    })();
+    const timedOut = new Promise<{ code: number; output: string }>(resolve => {
+      timer = setTimeout(() => {
+        try {
+          child.kill('SIGKILL');
+        } catch {
+          // 进程已退出
+        }
+        resolve({ code: -1, output: 'timeout' });
+      }, timeout);
+    });
+    return await Promise.race([finished, timedOut]);
+  } catch (error) {
+    return { code: -1, output: errorMessage(error) };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+};
+
+let cachedUid: string | null = null;
+const currentUid = async (): Promise<string> => {
+  if (cachedUid) return cachedUid;
+  const envUid = envOf().UID || envOf().uid;
+  if (envUid && /^\d+$/.test(envUid)) {
+    cachedUid = envUid;
+    return cachedUid;
+  }
+  const result = await runCommand(['/usr/bin/id', '-u'], 2000);
+  const uid = result.code === 0 ? result.output.trim().split(/\s+/).pop() || '' : '';
+  if (/^\d+$/.test(uid)) cachedUid = uid;
+  return /^\d+$/.test(uid) ? uid : '';
+};
+
+// macOS：后台 MCP 服务交给 launchd（LaunchAgent）启动，而不是作为 Live Studio 的子进程 spawn。
+// 否则应用退出后子进程仍在运行，macOS 会一直把应用当作“有子进程存活”而保留 Dock 栏图标。
+const launchAgentDarwin = async (plistPath: string, action: 'start' | 'stop'): Promise<boolean> => {
+  if (!plistPath) return false;
+  const uid = await currentUid();
+  if (!uid) return false;
+  const domain = `gui/${uid}`;
+  const service = `${domain}/${AUTOSTART_LABEL}`;
+  if (action === 'stop') {
+    const result = await runCommand(['/bin/launchctl', 'bootout', service]);
+    return result.code === 0;
+  }
+  // 先卸载旧注册，确保 launchd 读取最新 plist 并重新启动
+  await runCommand(['/bin/launchctl', 'bootout', service]);
+  const bootstrap = await runCommand(['/bin/launchctl', 'bootstrap', domain, plistPath]);
+  if (bootstrap.code === 0) return true;
+  const kickstart = await runCommand(['/bin/launchctl', 'kickstart', '-k', service]);
+  if (kickstart.code !== 0) {
+    console.error('[mcp] launchctl start failed:', bootstrap.output || kickstart.output);
+  }
+  return kickstart.code === 0;
+};
+
 const generateToken = (): string => {
   const bytes = new Uint8Array(24);
   const cryptoObj = (globalThis as { crypto?: { getRandomValues?: (input: Uint8Array) => Uint8Array } }).crypto;
@@ -307,6 +375,11 @@ X-GNOME-Autostart-enabled=true
 const removeAutostart = async (app: TinyApp): Promise<void> => {
   const file = await autostartFile(app);
   if (!file) return;
+  const { dataDir } = await getPaths(app);
+  if (detectPlatform(dataDir) === 'darwin') {
+    // 先让 launchd 停止并卸载任务，避免关闭开关后后台服务仍驻留
+    await launchAgentDarwin(file, 'stop');
+  }
   try {
     await tjs.remove(file);
   } catch {
@@ -359,7 +432,18 @@ const startStandalone = async (app: TinyApp, token: string): Promise<McpInfo | n
     return { ...info };
   }
 
-  await spawnStandalone(app, nodePath, bridgePath);
+  const { dataDir } = await getPaths(app);
+  let launched = false;
+  if (detectPlatform(dataDir) === 'darwin') {
+    const plist = await autostartFile(app);
+    launched = plist ? await launchAgentDarwin(plist, 'start') : false;
+    if (!launched) {
+      console.error('[mcp] launchd start unavailable, falling back to child process');
+    }
+  }
+  if (!launched) {
+    await spawnStandalone(app, nodePath, bridgePath);
+  }
   const ready = await waitForEndpoint(app, SERVICE_READY_TIMEOUT);
   if (!ready) return null;
 
