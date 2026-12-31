@@ -342,7 +342,8 @@ const runHttp = async (requestedPort?: number) => {
   if (!config?.token || config.token !== token) {
     await writeMcpConfig({ token, enabled: config?.enabled !== false });
   }
-  const preferredPort = requestedPort || config?.port || DEFAULT_PORT;
+  // 优先使用默认端口 4319，保证客户端配置的端点稳定；被占用时再顺延
+  const preferredPort = requestedPort || DEFAULT_PORT;
   let port = 0;
   for (let i = 0; i < PORT_RANGE; i += 1) {
     const candidate = preferredPort + i;

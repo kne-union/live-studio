@@ -1436,12 +1436,12 @@ var createLocalContext = () => ({
   getHomeDir: () => homedir(),
   getActiveDocument: () => activeDocumentCache,
   openInStudio: (target) => openWithSystem(target),
-  version: "0.2.0"
+  version: "0.3.5"
 });
 var tools = createTools();
 var localHandler = createRpcHandler({
   token: "",
-  version: "0.2.0",
+  version: "0.3.5",
   tools,
   context: createLocalContext()
 });
@@ -1594,7 +1594,7 @@ var runHttp = async (requestedPort) => {
   if (!config?.token || config.token !== token) {
     await writeMcpConfig({ token, enabled: config?.enabled !== false });
   }
-  const preferredPort = requestedPort || config?.port || DEFAULT_PORT;
+  const preferredPort = requestedPort || DEFAULT_PORT;
   let port = 0;
   for (let i = 0; i < PORT_RANGE; i += 1) {
     const candidate = preferredPort + i;
@@ -1609,7 +1609,7 @@ var runHttp = async (requestedPort) => {
   }
   const handler = createMcpHttpHandler({
     token,
-    version: "0.2.0",
+    version: "0.3.5",
     tools,
     context: createLocalContext()
   });
